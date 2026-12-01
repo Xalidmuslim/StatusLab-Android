@@ -61,7 +61,7 @@ class VideoExportRegressionTest {
             assertEquals(segments.size,outputs.size)
             assertEquals(segments,outputs.map { it.sourceSegment })
             outputs.forEachIndexed { index,out ->
-                assertFalse("Unexpected fallback for basic AVC/AAC",out.fallback)
+                assertFalse("Unexpected fallback for basic AVC/AAC: ${ProcessingDiagnostics.last(context)}",out.fallback)
                 val segment=segments[index]
                 assertTrue(abs(out.facts.durationMs-(segment.endMs-segment.startMs))<=300)
                 if(out.facts.durationMs>=500) {

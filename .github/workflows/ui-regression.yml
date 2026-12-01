@@ -50,13 +50,15 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: gradle --no-daemon :app:connectedDebugAndroidTest || { timeout 15s adb logcat -d -b crash > crash-log.txt || true; exit 1; }
+          script: gradle --no-daemon :app:connectedDebugAndroidTest || { timeout 15s adb logcat -d -b crash > crash-log.txt || true; timeout 15s adb logcat -d -s StatusLab:E MediaCodec:E Transformer:E > codec-log.txt || true; exit 1; }
       - name: Upload crash log
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: StatusLab-crash-log-${{ matrix.api }}
-          path: crash-log.txt
+          path: |
+            crash-log.txt
+            codec-log.txt
           if-no-files-found: warn
       - name: Upload UI test reports
         if: always()

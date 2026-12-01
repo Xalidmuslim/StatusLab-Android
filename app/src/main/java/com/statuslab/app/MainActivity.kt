@@ -344,7 +344,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         }
         Text("Профиль качества",style=MaterialTheme.typography.titleLarge)
         Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-        Option("Профили WhatsApp Adaptive","Экспериментальные · ${profileVersionFor(isVideo)}. Выключите для классических профилей.",options.statusPreset!=null,enabled) { onChange(selectStatusPreset(options,if(it) StatusPreset.AUTO else null,isVideo)) }
+        Option("WhatsApp Adaptive","Экспериментальные · ${profileVersionFor(isVideo)}. Выключите для классических профилей.",options.statusPreset!=null,enabled) { onChange(selectStatusPreset(options,if(it) StatusPreset.AUTO else null,isVideo)) }
         if(options.statusPreset!=null) {
             val presets=StatusPreset.entries.filter { isVideo || it!=StatusPreset.SMOOTH }
             presets.forEach { preset ->
