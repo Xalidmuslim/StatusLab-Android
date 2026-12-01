@@ -76,8 +76,8 @@ private fun lumaSamples(bitmap: Bitmap): IntArray {
     finally { if(small !== bitmap) small.recycle() }
     return pixels.map { (Color.red(it)*77+Color.green(it)*150+Color.blue(it)*29)/256 }.toIntArray()
 }
-private fun sceneStats(context: Context, uri: Uri, video: Boolean, durationMs: Long): Pair<Double,Double> {
-    val a=thumb(context,uri,video,160,0) ?: return 0.0 to 0.0
+private fun sceneStats(context: Context, uri: Uri, video: Boolean, durationMs: Long,startMs:Long=0L): Pair<Double,Double> {
+    val a=thumb(context,uri,video,160,startMs*1000L,startMs>0) ?: return 0.0 to 0.0
     val p=try { lumaSamples(a) } finally { a.recycle() }
     var edge=0L
     for(y in 0 until 47) for(x in 0 until 47) {
@@ -86,8 +86,8 @@ private fun sceneStats(context: Context, uri: Uri, video: Boolean, durationMs: L
     }
     var last=p;var changes=0.0;var count=0
     if(video && durationMs>500) {
-        for(fraction in listOf(0.15,0.35,0.65,0.85)) {
-            val b=thumb(context,uri,true,160,(durationMs*fraction*1000).toLong(),true) ?: continue
+        for(time in segmentSampleTimes(startMs,durationMs).drop(1)) {
+            val b=thumb(context,uri,true,160,time*1000L,true) ?: continue
             val q=try { lumaSamples(b) } finally { b.recycle() }
             changes+=last.indices.sumOf { abs(last[it]-q[it]) }.toDouble()/(last.size*255)
             last=q;count++
@@ -204,17 +204,33 @@ class StudioEngine(private val context: Context) {
             val bytes=plan.dimensions.width.toLong()*plan.dimensions.height*8
             check(!manager.isLowRamDevice && bytes<manager.memoryClass*1024L*1024L/2) { "Недостаточно памяти для Max/PNG: выберите меньшее разрешение или Оригинал" }
         }
-        val source=ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,input.uri)) { decoder,info,_ ->
+        var source=ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,input.uri)) { decoder,info,_ ->
             val fill=options.portrait && options.photoFill
             val wanted=if(fill) maxOf(plan.dimensions.width.toDouble()/info.size.width,plan.dimensions.height.toDouble()/info.size.height)
                 else minOf(plan.dimensions.width.toDouble()/info.size.width,plan.dimensions.height.toDouble()/info.size.height)
             // Bound even extreme panoramas; the crop mode may upscale the selected region.
-            val scale=minOf(1.0,wanted,4096.0/maxOf(info.size.width,info.size.height))
+            val limit=4096.0/maxOf(info.size.width,info.size.height)
+            val manager=context.getSystemService(android.app.ActivityManager::class.java)
+            val scale=if(options.photoLanczos && wanted<1.0)
+                minOf(1.0,maxOf(minOf(wanted,limit),professionalDecodeEdge(manager.isLowRamDevice,manager.memoryClass).toDouble()/maxOf(info.size.width,info.size.height)))
+                else minOf(1.0,wanted,limit)
             decoder.setTargetSize((info.size.width*scale).roundToInt().coerceAtLeast(1),(info.size.height*scale).roundToInt().coerceAtLeast(1))
             decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         }
         try {
+            if(options.photoLanczos) {
+                val wanted=if(options.portrait && options.photoFill)
+                    maxOf(plan.dimensions.width.toDouble()/source.width,plan.dimensions.height.toDouble()/source.height)
+                    else minOf(plan.dimensions.width.toDouble()/source.width,plan.dimensions.height.toDouble()/source.height)
+                val scale=minOf(1.0,wanted)
+                val w=(source.width*scale).roundToInt().coerceAtLeast(1)
+                val h=(source.height*scale).roundToInt().coerceAtLeast(1)
+                if(w<source.width || h<source.height) {
+                    val resized=lanczosResize(source,w,h)
+                    source.recycle();source=resized
+                }
+            }
             val w=if(options.portrait) plan.dimensions.width else source.width
             val h=if(options.portrait) plan.dimensions.height else source.height
             val out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
@@ -322,7 +338,12 @@ class StudioEngine(private val context: Context) {
                 totalParts+=segments.size
                 segments.forEachIndexed { part,segment ->
                     currentCoroutineContext().ensureActive()
-                    val plan=planQuality(input.facts,options,if(input.facts.video) segment.endMs-segment.startMs else null)
+                    val planningFacts=if(shouldAnalyzeSegment(input.facts,options,segments.size)) {
+                        status("Анализ фрагмента ${part+1}/${segments.size}",-1)
+                        val stats=withContext(Dispatchers.IO) { sceneStats(context,input.uri,true,segment.endMs-segment.startMs,segment.startMs) }
+                        input.facts.copy(edge=stats.first,motion=stats.second)
+                    } else input.facts
+                    val plan=planQuality(planningFacts,options,if(input.facts.video) segment.endMs-segment.startMs else null)
                     var actualPlan=plan
                     val extension=exportExtension(input.facts,plan) ?: error("Оригинал: поддерживаются JPEG, PNG и MP4; для остальных форматов поделитесь исходным файлом из галереи")
                     val finalFile=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+"."+extension)

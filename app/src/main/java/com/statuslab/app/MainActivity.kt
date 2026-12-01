@@ -474,6 +474,8 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                             pair.forEach { scene -> FilterChip(selected=options.scene==scene,onClick={tick();onChange(options.copy(scene=scene))},label={Text(scene.label)},enabled=enabled) }
                         }
                     }
+                    if(!isVideo) Option("Lanczos-3","Качественное уменьшение фото; медленнее стандартного декодирования. На больших исходниках действует лимит памяти.",options.photoLanczos,enabled) { onChange(options.copy(photoLanczos=it,copyCompatible=if(it) false else options.copyCompatible)) }
+                    if(isVideo) Option("Анализ каждого фрагмента","Адаптация битрейта по содержанию отдельных частей при нарезке; не покадровый CRF.",options.adaptiveSegments,enabled) { onChange(options.copy(adaptiveSegments=it)) }
                     if(!isVideo && options.statusPreset!=null) {
                         Option("Ручное разрешение","Длинная сторона, без увеличения исходника.",options.photoMaxEdge!=null,enabled) { onChange(options.copy(photoMaxEdge=if(it) 1920 else null,copyCompatible=false)) }
                         if(options.photoMaxEdge!=null) {

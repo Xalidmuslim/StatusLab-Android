@@ -71,7 +71,7 @@ fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDur
         val target=if(png || manualJpeg!=null) 0L else when(preset) { StatusPreset.COMPAT->1_500_000L;StatusPreset.AUTO->2_500_000L;else->0L }
         val floor=if(png) 0 else manualJpeg ?: when(preset) { StatusPreset.COMPAT->if(scene==Scene.TEXT) 93 else 91;StatusPreset.AUTO->if(scene==Scene.TEXT) 96 else 94;else->jpeg }
         val copy=!png && manualEdge==null && manualJpeg==null && options.copyCompatible && preset!=StatusPreset.COMPAT && options.scene==Scene.AUTO &&
-            !options.portrait && !options.enhance && !options.denoise &&
+            !options.portrait && !options.enhance && !options.denoise && !options.photoLanczos &&
             source.mime=="image/jpeg" && !source.hdr && dims.width==source.width && dims.height==source.height
         return QualityPlan(dims,0,jpeg,copy,scene,false,jpegTargetBytes=if(copy) 0L else target,minJpeg=floor,png=png)
     }

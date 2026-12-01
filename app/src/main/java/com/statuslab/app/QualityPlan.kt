@@ -20,7 +20,7 @@ data class QualityOptions(
     val targetMb: Int = 15,
     val photoMaxEdge:Int?=null,val photoJpeg:Int?=null,
     val photoFill:Boolean=false,val photoX:Float=0.5f,val photoY:Float=0.5f,
-    val photoBackground:PhotoBackground=PhotoBackground.WHITE,val photoColor:Int=0xffffffff.toInt()
+    val photoBackground:PhotoBackground=PhotoBackground.WHITE,val photoColor:Int=0xffffffff.toInt(),val photoLanczos:Boolean=false,val adaptiveSegments:Boolean=false
 )
 data class MediaQualitySettings(val photo: QualityOptions = QualityOptions(), val video: QualityOptions = QualityOptions()) {
     fun forMedia(isVideo: Boolean): QualityOptions = if(isVideo) video.copy(enhance=false,statusPreset=if(video.statusPreset==StatusPreset.LOSSLESS) StatusPreset.DETAIL else video.statusPreset)
@@ -68,7 +68,7 @@ fun planQuality(source: MediaFacts, options: QualityOptions, segmentDurationMs: 
     val bitrate = options.profile?.bitrate ?: minOf(computed,source.bitrate.takeIf { it>0 }?.coerceIn(400_000,8_000_000)?.toInt() ?: computed)
     val jpeg = options.profile?.jpeg ?: if(scene == Scene.TEXT) 97 else 94
     val unchanged = options.copyCompatible && options.profile == null && options.scene == Scene.AUTO &&
-        !options.portrait && !options.enhance && !options.denoise &&
+        !options.portrait && !options.enhance && !options.denoise && !options.photoLanczos &&
         (options.segmentSeconds == 0 || source.durationMs <= options.segmentSeconds * 1000L) &&
         dims.width == source.width && dims.height == source.height && !source.hdr
     val compatible = if(source.video) {
