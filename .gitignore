@@ -3,3 +3,10 @@
 local.properties
 .idea/
 *.iml
+
+# Generated synthetic instrumentation fixtures and local signing material
+app/src/androidTest/assets/*.mp4
+*.jks
+*.keystore
+*.p12
+keystore.properties

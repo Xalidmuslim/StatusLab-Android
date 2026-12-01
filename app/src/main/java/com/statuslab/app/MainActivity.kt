@@ -757,6 +757,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     }
                                     out.trial?.let { Text("Lab · ${it.preset.label}",style=MaterialTheme.typography.bodySmall) }
                                     if(out.targetExceeded) Text("Целевой размер превышен",color=MaterialTheme.colorScheme.error)
+                                    out.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error) }
                                     var playing by remember { mutableStateOf(false) }
                                     if(out.facts.video) {
                                         OutlinedButton(onClick={playing=!playing}) { Text(if(playing) "Закрыть видео" else "Воспроизвести видео") }

@@ -38,7 +38,8 @@ data class StudioOutput(
     val copied: Boolean,val fallback: Boolean,val original: Uri,
     val trial: TrialTag? = null,val requestedPlan: QualityPlan? = null,val targetExceeded:Boolean = false,
     val photoPreset:StatusPreset?=null,val actualJpeg:Int?=null,
-    val sourceSegment:Segment?=null,val sourceBytes:Long?=null
+    val sourceSegment:Segment?=null,val sourceBytes:Long?=null,
+    val warnings:List<String> = emptyList()
 )
 data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION)
 data class LabRequest(val session:String,val whatsappVersion:String,val route:String)
@@ -333,7 +334,8 @@ class StudioEngine(private val context: Context) {
                         withContext(Dispatchers.IO) { check(file.renameTo(finalFile)) { "Не удалось завершить запись файла" } }
                         complete=true
                         val fullSource=!input.facts.video || (segment.startMs==0L && segment.endMs==input.facts.durationMs)
-                        output(StudioOutput(finalFile,mime,facts,copied,fallback,input.uri,trial,actualPlan,exceeded,if(input.facts.video) null else options.statusPreset,jpegQuality,if(input.facts.video) segment else null,input.bytes.takeIf { fullSource }))
+                        val warnings=if(input.facts.video && !copied) videoConformance(input.facts,facts,plan,segment) else emptyList()
+                        output(StudioOutput(finalFile,mime,facts,copied,fallback,input.uri,trial,actualPlan,exceeded,if(input.facts.video) null else options.statusPreset,jpegQuality,if(input.facts.video) segment else null,input.bytes.takeIf { fullSource },warnings))
                     } finally { if(!complete) file.delete() }
                 }
             } catch(e:CancellationException) { throw e }

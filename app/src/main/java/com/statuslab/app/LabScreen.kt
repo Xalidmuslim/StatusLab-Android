@@ -85,6 +85,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                         FactsText(out.facts,out.file.length())
                         if(out.targetExceeded) Text("Целевой размер превышен",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
                         if(out.fallback) Text("Резервный кодировщик: не участвует в выборе профиля",style=MaterialTheme.typography.bodySmall)
+                        out.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error) }
                         ExportActions(out.file)
                         OutlinedButton(enabled=ready,onClick={
                             lab.pending=out;receivedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))
@@ -102,7 +103,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                 }
             }
             if(lab.measuring) { LinearProgressIndicator(Modifier.fillMaxWidth());Text("Сравнение кадров…") }
-            val candidates=trials.filter { !it.fallback && !it.targetExceeded && it.trial?.session==tag.session }.mapNotNull { lab.measurements[it.file.name]?.score }
+            val candidates=trials.filter { !it.fallback && !it.targetExceeded && it.warnings.isEmpty() && it.trial?.session==tag.session }.mapNotNull { lab.measurements[it.file.name]?.score }
             val best=bestTrial(candidates)
             if(best!=null && ready) {
                 val winner=trials.first { it.trial?.preset==best.preset }
