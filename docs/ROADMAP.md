@@ -51,3 +51,6 @@ For compatible SDR AVC/AAC MP4, a separate native Media3 path without effects or
 
 ## Experiment journal
 Up to 100 local measurements, keyed by session + variant, with sender model, optional receiver model and content label, WhatsApp version, route, profile version, dimensions, metadata FPS, byte count, SSIM, PSNR, color/edge metrics and SHA-256 equality flags. No URI, media or raw hash retained in the journal. Measurements survive process death; a repeated import of the same variant updates its entry. This is recorded evidence, not an automatic universal profile selector. User may clear the journal explicitly.
+
+## Separate software encoder experiment harness
+Added offline FFmpeg candidate generation (Lanczos, libx264 CRF and two-pass, JPEG 4:4:4, PNG) and normalized SSIM/PSNR/SHA-256 comparison, optional VMAF when supported. Local generated fixture exercise succeeded; no libvmaf in local installation. CI uses synthetic media only. See docs/QUALITY_EXPERIMENTS.md. These techniques are not embedded into the APK; per-scene adaptation/stitching and real publication testing remain outstanding.
