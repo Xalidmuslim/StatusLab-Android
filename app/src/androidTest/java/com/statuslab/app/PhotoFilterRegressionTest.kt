@@ -34,4 +34,23 @@ class PhotoFilterRegressionTest {
         } finally { bitmap.recycle() }
         Unit
     }
+
+    @Test fun smartRowFilterUsesOriginalNeighborsAndKeepsBorder() = runBlocking {
+        val w=31;val h=23
+        val src=IntArray(w*h) { i -> Color.rgb(80+(i*3)%70,70+(i*3)%70,60+(i*3)%70) }
+        val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(src,0,w,0,0,w,h)
+        try {
+            val expected=src.copyOf()
+            for(y in 1 until h-1) for(x in 1 until w-1) {
+                val i=y*w+x
+                expected[i]=smartPhotoPixel(src[i],src[i-1],src[i+1],src[i-w],src[i+w],true,true)
+            }
+            improvePhoto(bitmap,true,true,smart=true)
+            val actual=IntArray(w*h)
+            bitmap.getPixels(actual,0,w,0,0,w,h)
+            assertArrayEquals(expected,actual)
+        } finally { bitmap.recycle() }
+        Unit
+    }
 }

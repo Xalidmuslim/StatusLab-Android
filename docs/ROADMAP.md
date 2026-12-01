@@ -24,3 +24,6 @@ Keep native Kotlin/Compose, offline processing, original media, existing themes,
 - Audit source and signed APK, enforce persistent signing, backups and no secrets in source. Complete physical-device matrix and actual WhatsApp A/B trials. No production release before all gates and findings reviewed. Do not add accounts, ads or cloud uploads.
 
 Status: roadmap accepted; stages 0.5–1.0 not implemented by this stabilization commit.
+
+## 0.5.0-alpha progress (separate experimental branch)
+Implemented the optional adaptive photo filter with a common bounded RGB correction derived from luma, hard-edge and chromatic-boundary protection, no local overshoot, and unchanged legacy behavior. Existing switches and row-buffer memory limits are preserved. Photo profile version changed to prevent old calibration reuse. Synthetic unit and instrumentation tests added. This is the first slice of Smart Quality Engine 2.0, not the completed engine; measured WhatsApp quality gains, multi-scale analysis, bitrate refinement and the Lab/editor/performance stages remain unverified or unimplemented.

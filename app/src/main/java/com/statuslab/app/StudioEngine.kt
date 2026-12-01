@@ -151,7 +151,7 @@ private suspend fun copyStream(context: Context, uri: Uri, target: File) = withC
     } }
 }
 private fun boundedColor(value:Int,near:Int,limit:Int)=value.coerceIn(maxOf(0,near-limit),minOf(255,near+limit))
-internal suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boolean) {
+internal suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boolean, smart:Boolean=false) {
     if(!denoise && !sharpen) return
     val w=bitmap.width;val h=bitmap.height
     if(w<3 || h<3) return
@@ -166,6 +166,10 @@ internal suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boole
         current.copyInto(dst)
         for(x in 1 until w-1) {
             val p=current[x];val l=current[x-1];val r=current[x+1];val u=prev[x];val d=next[x]
+            if(smart) {
+                dst[x]=smartPhotoPixel(p,l,r,u,d,denoise,sharpen)
+                continue
+            }
             fun channel(get:(Int)->Int):Int {
                 val center=get(p);val a=get(l);val b=get(r);val c=get(u);val e=get(d)
                 val mean=(a+b+c+e)/4
@@ -211,7 +215,7 @@ class StudioEngine(private val context: Context) {
                 val sw=source.width*scale; val sh=source.height*scale
                 canvas.drawBitmap(source,null,RectF((w-sw)/2,(h-sh)/2,(w+sw)/2,(h+sh)/2),Paint(Paint.FILTER_BITMAP_FLAG))
                 source.recycle()
-                improvePhoto(out,options.denoise,options.enhance)
+                improvePhoto(out,options.denoise,options.enhance,smart=options.statusPreset!=null)
                 var quality=plan.jpeg
                 do {
                     currentCoroutineContext().ensureActive()

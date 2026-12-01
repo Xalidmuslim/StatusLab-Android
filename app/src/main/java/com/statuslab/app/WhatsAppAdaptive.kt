@@ -3,7 +3,7 @@ package com.statuslab.app
 import kotlin.math.*
 
 const val STATUS_PROFILE_VERSION = "2026-12-01.2"
-const val PHOTO_PROFILE_VERSION = "2026-12-01.3"
+const val PHOTO_PROFILE_VERSION = "2026-12-01.4"
 fun profileVersionFor(video:Boolean)=if(video) STATUS_PROFILE_VERSION else PHOTO_PROFILE_VERSION
 enum class StatusPreset(val label:String) {
     AUTO("Адаптивный"), COMPAT("Совместимость"), DETAIL("Детализация"), SMOOTH("Плавность");

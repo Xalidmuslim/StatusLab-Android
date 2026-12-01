@@ -433,7 +433,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                             Slider(value=q.toFloat(),onValueChange={onChange(options.copy(photoJpeg=it.roundToInt(),copyCompatible=false))},valueRange=80f..100f,steps=19,enabled=enabled)
                         }
                     }
-                    if(!isVideo) Option("Мягкая резкость фото","Локальный фильтр, не нейросеть.",options.enhance,enabled) { onChange(options.copy(enhance=it)) }
+                    if(!isVideo) Option("Мягкая резкость фото",if(options.statusPreset!=null) "Экспериментальный адаптивный фильтр: защищает резкие границы и цвет." else "Локальный фильтр, не нейросеть.",options.enhance,enabled) { onChange(options.copy(enhance=it)) }
                     Option(if(isVideo) "Снижение шума видео" else "Снижение шума фото","Необязательный фильтр; может смягчить детали.",options.denoise,enabled) { onChange(options.copy(denoise=it)) }
                     if(isVideo) {
                         Text("Нарезка видео",style=MaterialTheme.typography.titleMedium)
@@ -856,7 +856,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.4.6 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.5.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
