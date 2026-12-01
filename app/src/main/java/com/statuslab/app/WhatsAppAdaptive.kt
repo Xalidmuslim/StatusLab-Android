@@ -9,7 +9,8 @@ enum class StatusPreset(val label:String) {
     AUTO("Адаптивный"), COMPAT("Совместимость"), DETAIL("Детализация"), SMOOTH("Плавность");
 }
 fun selectStatusPreset(options:QualityOptions,preset:StatusPreset?,video:Boolean):QualityOptions =
-    options.copy(statusPreset=preset,copyCompatible=if(video || preset==null) options.copyCompatible else false)
+    options.copy(statusPreset=preset,copyCompatible=if(video || preset==null) options.copyCompatible else false,
+        photoMaxEdge=if(video) options.photoMaxEdge else null,photoJpeg=if(video) options.photoJpeg else null)
 fun labPresets(video:Boolean):List<StatusPreset> =
     if(video) listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.SMOOTH) else listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.AUTO)
 
@@ -35,20 +36,23 @@ fun fitPhotoDimensions(width:Int,height:Int,maxEdge:Int):Dimensions {
 fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDurationMs:Long?):QualityPlan {
     val preset=requireNotNull(options.statusPreset)
     if(!source.video) {
-        val maxEdge=when(preset) { StatusPreset.COMPAT->1600;StatusPreset.AUTO->1920;else->2560 }
-        val dims=if(options.portrait) when(preset) {
+        val manualEdge=options.photoMaxEdge?.takeIf { it in listOf(1280,1600,1920,2560) }
+        val manualJpeg=options.photoJpeg?.coerceIn(80,100)
+        val maxEdge=manualEdge ?: when(preset) { StatusPreset.COMPAT->1600;StatusPreset.AUTO->1920;else->2560 }
+        val dims=if(options.portrait && manualEdge!=null) Dimensions(manualEdge*9/16,manualEdge)
+        else if(options.portrait) when(preset) {
             StatusPreset.COMPAT->Dimensions(720,1280)
             StatusPreset.AUTO->Dimensions(1080,1920)
             else->Dimensions(1440,2560)
         } else fitPhotoDimensions(source.width,source.height,maxEdge)
-        val jpeg=when(preset) {
+        val jpeg=manualJpeg ?: when(preset) {
             StatusPreset.COMPAT->if(scene==Scene.TEXT) 96 else 94
             StatusPreset.AUTO->if(scene==Scene.TEXT) 98 else 96
             else->if(scene==Scene.TEXT) 100 else 98
         }
-        val target=when(preset) { StatusPreset.COMPAT->1_500_000L;StatusPreset.AUTO->2_500_000L;else->0L }
-        val floor=when(preset) { StatusPreset.COMPAT->if(scene==Scene.TEXT) 93 else 91;StatusPreset.AUTO->if(scene==Scene.TEXT) 96 else 94;else->jpeg }
-        val copy=options.copyCompatible && preset!=StatusPreset.COMPAT && options.scene==Scene.AUTO &&
+        val target=if(manualJpeg!=null) 0L else when(preset) { StatusPreset.COMPAT->1_500_000L;StatusPreset.AUTO->2_500_000L;else->0L }
+        val floor=manualJpeg ?: when(preset) { StatusPreset.COMPAT->if(scene==Scene.TEXT) 93 else 91;StatusPreset.AUTO->if(scene==Scene.TEXT) 96 else 94;else->jpeg }
+        val copy=manualEdge==null && manualJpeg==null && options.copyCompatible && preset!=StatusPreset.COMPAT && options.scene==Scene.AUTO &&
             !options.portrait && !options.enhance && !options.denoise &&
             source.mime=="image/jpeg" && !source.hdr && dims.width==source.width && dims.height==source.height
         return QualityPlan(dims,0,jpeg,copy,scene,false,jpegTargetBytes=if(copy) 0L else target,minJpeg=floor)

@@ -18,7 +18,7 @@ internal class ProjectStore(private val preferences:SharedPreferences) {
         .put("portrait",o.portrait).put("segment",o.segmentSeconds)
         .put("enhance",o.enhance).put("denoise",o.denoise)
         .put("copy",o.copyCompatible).put("preset",o.statusPreset?.name ?: "")
-        .put("target",o.targetMb)
+        .put("target",o.targetMb).put("photoEdge",o.photoMaxEdge ?: 0).put("photoJpeg",o.photoJpeg ?: 0)
     private fun decodeOptions(j:JSONObject,d:QualityOptions):QualityOptions = QualityOptions(
         profile=Profile.entries.firstOrNull { it.name==j.optString("profile") },
         scene=Scene.entries.firstOrNull { it.name==j.optString("scene") } ?: d.scene,
@@ -28,7 +28,9 @@ internal class ProjectStore(private val preferences:SharedPreferences) {
         denoise=j.optBoolean("denoise",d.denoise),
         copyCompatible=j.optBoolean("copy",d.copyCompatible),
         statusPreset=StatusPreset.entries.firstOrNull { it.name==j.optString("preset") },
-        targetMb=j.optInt("target",d.targetMb).coerceIn(5,30)
+        targetMb=j.optInt("target",d.targetMb).coerceIn(5,30),
+        photoMaxEdge=j.optInt("photoEdge").takeIf { it in listOf(1280,1600,1920,2560) },
+        photoJpeg=j.optInt("photoJpeg").takeIf { it in 80..100 }
     )
     private fun encode(files:List<Uri>,s:MediaQualitySettings)=JSONObject()
         .put("schema",1).put("files",JSONArray(files.distinct().take(20).map { it.toString() }))

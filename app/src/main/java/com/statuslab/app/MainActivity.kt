@@ -1,6 +1,9 @@
 package com.statuslab.app
 
 import android.Manifest
+import android.app.ActivityManager
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
@@ -146,30 +149,62 @@ private fun VideoPreview(uri:Uri) {
 @Composable
 internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long=0L) {
     val context=LocalContext.current
-    val pair by produceState<Pair<ImageBitmap?,ImageBitmap?>>(null to null,before,after,video,beforeTimeUs) {
+    val edge=remember(video) {
+        val manager=context.getSystemService(ActivityManager::class.java)
+        if(video) 1280 else comparisonPhotoEdge(manager.isLowRamDevice,manager.memoryClass)
+    }
+    val pair by produceState<Pair<ImageBitmap?,ImageBitmap?>>(null to null,before,after,video,beforeTimeUs,edge) {
         value=null to null
-        val edge=if(video) 1280 else 2560
         value=withContext(Dispatchers.IO) { thumb(context,before,video,edge,beforeTimeUs,video)?.asImageBitmap() to thumb(context,after,video,edge,0L,video)?.asImageBitmap() }
     }
-    var position by remember(before,after,video) { mutableFloatStateOf(0.5f) }
-    var viewport by remember(before,after,video) { mutableStateOf(CompareViewport()) }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var fullscreen by remember(before,after,video,beforeTimeUs) { mutableStateOf(false) }
     val (a,b)=pair
     if(a==null || b==null) { Text("Сравнение: загрузка или кадр недоступен");return }
+    if(fullscreen) {
+        Dialog(onDismissRequest={fullscreen=false},properties=DialogProperties(usePlatformDefaultWidth=false)) {
+            Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+                        Text("До / После",style=MaterialTheme.typography.titleLarge)
+                        TextButton(onClick={fullscreen=false}) { Text("Закрыть") }
+                    }
+                    CompareCanvas(a,b,video,edge,true)
+                }
+            }
+        }
+        TextButton(onClick={fullscreen=false}) { Text("Вернуться к сравнению") }
+    } else {
+        CompareCanvas(a,b,video,edge,false)
+        OutlinedButton(onClick={fullscreen=true},modifier=Modifier.fillMaxWidth()) { Text("На весь экран") }
+    }
+}
+
+@Composable
+private fun CompareCanvas(a:ImageBitmap,b:ImageBitmap,video:Boolean,edge:Int,fullscreen:Boolean) {
+    var position by remember(a,b) { mutableFloatStateOf(0.5f) }
+    var viewport by remember(a,b) { mutableStateOf(CompareViewport()) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     fun fitted(image:ImageBitmap,w:Float,h:Float):Pair<Float,Float> {
         val scale=minOf(w/image.width,h/image.height)
         return image.width*scale to image.height*scale
     }
-    Canvas(Modifier.fillMaxWidth().height(340.dp).clip(MaterialTheme.shapes.large)
+    Column(if(fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+    Canvas(Modifier.fillMaxWidth().then(if(fullscreen) Modifier.weight(1f) else Modifier.height(340.dp)).clip(MaterialTheme.shapes.large)
         .testTag("compare-zoom-canvas").onSizeChanged { canvasSize=it;viewport=CompareViewport() }
-        .pointerInput(before,after,video,a,b,canvasSize) {
+        .pointerInput(a,b,canvasSize) {
             awaitEachGesture {
-                awaitFirstDown(requireUnconsumed=false)
+                val down=awaitFirstDown(requireUnconsumed=false)
+                var dividerDrag=kotlin.math.abs(down.position.x-canvasSize.width*position)<=24.dp.toPx()
                 do {
                     val event=awaitPointerEvent()
                     val fingers=event.changes.count { it.pressed }
                     if(event.changes.any { it.isConsumed }) break
-                    if(fingers>=2 || (fingers==1 && viewport.zoom>1f)) {
+                    if(fingers>=2) dividerDrag=false
+                    if(fingers==1 && dividerDrag) {
+                        val x=event.changes.first { it.pressed }.position.x
+                        if(canvasSize.width>0) position=(x/canvasSize.width).coerceIn(0f,1f)
+                        event.changes.forEach { if(it.pressed) it.consume() }
+                    } else if(fingers>=2 || (fingers==1 && viewport.zoom>1f)) {
                         val centroid=event.calculateCentroid(useCurrent=false)
                         if(centroid.x.isFinite() && centroid.y.isFinite()) {
                             val pan=event.calculatePan()
@@ -204,16 +239,17 @@ internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
         Text("Оригинал");Text("Результат")
     }
-    Slider(value=position,onValueChange={position=it})
+    Slider(value=position,onValueChange={position=it},modifier=Modifier.testTag("compare-divider-slider"))
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
         Text("Масштаб ${(viewport.zoom*100).roundToInt()}%",style=MaterialTheme.typography.bodyMedium,modifier=Modifier.testTag("compare-zoom-label"))
         TextButton(onClick={viewport=CompareViewport();position=0.5f}) { Text("Сбросить") }
     }
-    Text("Разведите два пальца для увеличения. Перемещайте увеличенную область одним пальцем.",style=MaterialTheme.typography.bodySmall)
+    Text("Перетащите белый разделитель. Два пальца — масштаб, один палец вне разделителя — перемещение.",style=MaterialTheme.typography.bodySmall)
     if(video) Text("Сравнивается начало соответствующего фрагмента, не всё видео.",style=MaterialTheme.typography.bodySmall)
-    else Text("Предпросмотр до 2560 px; увеличение не восстанавливает потерянные детали.",style=MaterialTheme.typography.bodySmall)
+    else Text("Предпросмотр до $edge px; увеличение не восстанавливает потерянные детали.",style=MaterialTheme.typography.bodySmall)
     if(kotlin.math.abs((a.width.toFloat()/a.height)/(b.width.toFloat()/b.height)-1f)>0.025f)
         Text("Пропорции различаются: изображения вписаны отдельно, пиксельное совпадение не гарантируется.",style=MaterialTheme.typography.bodySmall)
+    }
 }
 
 @Composable
@@ -358,8 +394,8 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                 Option("Формат 9:16",if(!isVideo && options.statusPreset!=null) "720×1280 / 1080×1920 / 1440×2560 по профилю; без растягивания." else "Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
                 HorizontalDivider(color=colors.outlineVariant)
                 if(!isVideo && options.statusPreset!=null) {
-                    if(options.statusPreset!=StatusPreset.COMPAT) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
-                    else Text("Совместимость уменьшает размер фотографии. Для мелкого текста выбирайте Детализацию.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    if(options.statusPreset!=StatusPreset.COMPAT && options.photoJpeg==null && options.photoMaxEdge==null) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                    else Text(if(options.photoJpeg!=null || options.photoMaxEdge!=null) "Ручные параметры требуют перекодирования." else "Совместимость уменьшает размер фотографии. Для мелкого текста выбирайте Детализацию.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 } else if(options.statusPreset==null) Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                 else Text("Adaptive использует перекодирование. Для копирования совместимых оригиналов отключите Adaptive.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
@@ -380,6 +416,21 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                     Scene.entries.filter { isVideo || it!=Scene.MOTION }.chunked(2).forEach { pair ->
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                             pair.forEach { scene -> FilterChip(selected=options.scene==scene,onClick={tick();onChange(options.copy(scene=scene))},label={Text(scene.label)},enabled=enabled) }
+                        }
+                    }
+                    if(!isVideo && options.statusPreset!=null) {
+                        Option("Ручное разрешение","Длинная сторона, без увеличения исходника.",options.photoMaxEdge!=null,enabled) { onChange(options.copy(photoMaxEdge=if(it) 1920 else null,copyCompatible=false)) }
+                        if(options.photoMaxEdge!=null) {
+                            listOf(1280,1600,1920,2560).chunked(2).forEach { edges ->
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    edges.forEach { edge -> FilterChip(selected=options.photoMaxEdge==edge,enabled=enabled,onClick={onChange(options.copy(photoMaxEdge=edge,copyCompatible=false))},label={Text("$edge px")}) }
+                                }
+                            }
+                        }
+                        Option("Ручное качество JPEG","Фиксированное качество, без снижения ради размера.",options.photoJpeg!=null,enabled) { onChange(options.copy(photoJpeg=if(it) 98 else null,copyCompatible=false)) }
+                        options.photoJpeg?.let { q ->
+                            Text("JPEG $q%",style=MaterialTheme.typography.titleMedium)
+                            Slider(value=q.toFloat(),onValueChange={onChange(options.copy(photoJpeg=it.roundToInt(),copyCompatible=false))},valueRange=80f..100f,steps=19,enabled=enabled)
                         }
                     }
                     if(!isVideo) Option("Мягкая резкость фото","Локальный фильтр, не нейросеть.",options.enhance,enabled) { onChange(options.copy(enhance=it)) }

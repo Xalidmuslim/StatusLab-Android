@@ -13,3 +13,5 @@ internal data class CompareViewport(val zoom:Float=1f,val x:Float=0f,val y:Float
         return CompareViewport(next,((x-cx)*ratio+cx+panX).coerceIn(-bx,bx),((y-cy)*ratio+cy+panY).coerceIn(-by,by))
     }
 }
+
+internal fun comparisonPhotoEdge(lowRam:Boolean,memoryClass:Int)=if(lowRam || memoryClass<=128) 1920 else 2560

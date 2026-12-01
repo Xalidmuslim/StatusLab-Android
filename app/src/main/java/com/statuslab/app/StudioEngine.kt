@@ -149,17 +149,21 @@ private suspend fun copyStream(context: Context, uri: Uri, target: File) = withC
     } }
 }
 private fun boundedColor(value:Int,near:Int,limit:Int)=value.coerceIn(maxOf(0,near-limit),minOf(255,near+limit))
-private suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boolean) {
+internal suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boolean) {
     if(!denoise && !sharpen) return
-    val w=bitmap.width; val h=bitmap.height
-    val src=IntArray(w*h); val dst=IntArray(w*h)
-    bitmap.getPixels(src,0,w,0,0,w,h); src.copyInto(dst)
+    val w=bitmap.width;val h=bitmap.height
+    if(w<3 || h<3) return
+    // Keep only three original rows and one output row, not two full-frame arrays.
+    var prev=IntArray(w);var current=IntArray(w);var next=IntArray(w);val dst=IntArray(w)
+    bitmap.getPixels(prev,0,w,0,0,w,1)
+    bitmap.getPixels(current,0,w,0,1,w,1)
     val ctx=currentCoroutineContext()
     for(y in 1 until h-1) {
         ctx.ensureActive()
+        bitmap.getPixels(next,0,w,0,y+1,w,1)
+        current.copyInto(dst)
         for(x in 1 until w-1) {
-            val i=y*w+x; val p=src[i]
-            val l=src[i-1];val r=src[i+1];val u=src[i-w];val d=src[i+w]
+            val p=current[x];val l=current[x-1];val r=current[x+1];val u=prev[x];val d=next[x]
             fun channel(get:(Int)->Int):Int {
                 val center=get(p);val a=get(l);val b=get(r);val c=get(u);val e=get(d)
                 val mean=(a+b+c+e)/4
@@ -168,10 +172,11 @@ private suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boolea
                 if(sharpen && abs(center-mean)>5) value+=(center-mean).coerceIn(-40,40)/4
                 return boundedColor(value,center,12)
             }
-            dst[i]=Color.rgb(channel(Color::red),channel(Color::green),channel(Color::blue))
+            dst[x]=Color.rgb(channel(Color::red),channel(Color::green),channel(Color::blue))
         }
+        bitmap.setPixels(dst,0,w,0,y,w,1)
+        val old=prev;prev=current;current=next;next=old
     }
-    bitmap.setPixels(dst,0,w,0,0,w,h)
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -200,6 +205,7 @@ class StudioEngine(private val context: Context) {
                 val scale=minOf(1f,w.toFloat()/source.width,h.toFloat()/source.height)
                 val sw=source.width*scale; val sh=source.height*scale
                 canvas.drawBitmap(source,null,RectF((w-sw)/2,(h-sh)/2,(w+sw)/2,(h+sh)/2),Paint(Paint.FILTER_BITMAP_FLAG))
+                source.recycle()
                 improvePhoto(out,options.denoise,options.enhance)
                 var quality=plan.jpeg
                 do {
@@ -210,7 +216,7 @@ class StudioEngine(private val context: Context) {
                 } while(true)
                 quality
             } finally { out.recycle() }
-        } finally { source.recycle() }
+        } finally { if(!source.isRecycled) source.recycle() }
     }
 
     private suspend fun video(input: StudioInput, options: QualityOptions, plan: QualityPlan, segment: Segment, file: File, progress:(Int)->Unit) = coroutineScope {
