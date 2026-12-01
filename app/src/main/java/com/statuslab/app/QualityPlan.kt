@@ -18,7 +18,9 @@ data class QualityOptions(
     val copyCompatible: Boolean = true,
     val statusPreset: StatusPreset? = null,
     val targetMb: Int = 15,
-    val photoMaxEdge:Int?=null,val photoJpeg:Int?=null
+    val photoMaxEdge:Int?=null,val photoJpeg:Int?=null,
+    val photoFill:Boolean=false,val photoX:Float=0.5f,val photoY:Float=0.5f,
+    val photoBackground:PhotoBackground=PhotoBackground.WHITE,val photoColor:Int=0xffffffff.toInt()
 )
 data class MediaQualitySettings(val photo: QualityOptions = QualityOptions(), val video: QualityOptions = QualityOptions()) {
     fun forMedia(isVideo: Boolean): QualityOptions = if(isVideo) video.copy(enhance=false)

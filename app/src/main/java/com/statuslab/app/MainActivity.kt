@@ -392,6 +392,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Option("Формат 9:16",if(!isVideo && options.statusPreset!=null) "720×1280 / 1080×1920 / 1440×2560 по профилю; без растягивания." else "Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
+                if(!isVideo && options.portrait) PhotoEditorPanel(input,options,enabled,onChange)
                 HorizontalDivider(color=colors.outlineVariant)
                 if(!isVideo && options.statusPreset!=null) {
                     if(options.statusPreset!=StatusPreset.COMPAT && options.photoJpeg==null && options.photoMaxEdge==null) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные, включая возможный GPS, сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
@@ -569,6 +570,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
     val historyScroll=rememberLazyListState()
     val settingsScroll=rememberLazyListState()
     val projectStore=remember { ProjectStore(context) }
+    val library=remember { NamedLibrary(context) }
     val restored=remember { projectStore.load() }
     var selected by remember { mutableStateOf(if(initialSelection.isNotEmpty()) initialSelection.distinct().take(20) else restored.files) }
     var settings by remember { mutableStateOf(restored.settings) }
@@ -590,7 +592,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
         if(!state.busy && uris.isNotEmpty()) {
             val next=uris.distinct().take(20)
             next.forEach { runCatching { context.contentResolver.takePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            selected.filter { uri -> uri !in next && state.outputs.none { it.original==uri } && interrupted?.files?.contains(uri)!=true && lab.original!=uri }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            selected.filter { uri -> uri !in next && state.outputs.none { it.original==uri } && interrupted?.files?.contains(uri)!=true && lab.original!=uri && !library.retains(uri) }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             selectedTypes=null;inspected=emptyList();selected=next;pageName=StudioPage.EDITOR.name;tab=0;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
         }
     }
@@ -725,6 +727,11 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 OutlinedButton(enabled=!state.busy,onClick={tick();pageName=StudioPage.HOME.name},modifier=Modifier.fillMaxWidth()) { Text("Изменить выбор файлов") }
                             }
                         }
+                        item(key="saved-library-editor") {
+                            NamedLibraryPanel(library,settings,selected,!state.busy,onLoadPreset={settings=it},onLoadProject={entry ->
+                                selected=entry.files;settings=entry.settings;tab=0;pageName=StudioPage.EDITOR.name;error=""
+                            })
+                        }
                         if(selectedTypes?.any { !it }==true) item(key="photo-settings") {
                             MediaSettingsPanel(false,settings.photo,!state.busy,inspected.firstOrNull { !it.facts.video },photoCalibration) { settings=settings.copy(photo=it) }
                         }
@@ -782,7 +789,10 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                     }
                     "HISTORY" -> {
                         item {
-                            Text("Временная история · 7 дней",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            NamedLibraryPanel(library,settings,selected,!state.busy,onLoadPreset={settings=it;tab=0;if(selected.isNotEmpty()) pageName=StudioPage.EDITOR.name},onLoadProject={entry ->
+                                selected=entry.files;settings=entry.settings;tab=0;pageName=StudioPage.EDITOR.name;error=""
+                            })
+                            Text("Временная история экспортов · 7 дней",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if(history.isEmpty()) item {
                             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
@@ -856,7 +866,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.6.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.7.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

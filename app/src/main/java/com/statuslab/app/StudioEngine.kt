@@ -200,7 +200,11 @@ internal class ForceAudioEncode:BaseAudioProcessor() {
 class StudioEngine(private val context: Context) {
     private suspend fun photo(input: StudioInput, options: QualityOptions, plan: QualityPlan, file: File):Int = withContext(Dispatchers.IO) {
         val source=ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,input.uri)) { decoder,info,_ ->
-            val scale=minOf(1.0,plan.dimensions.width.toDouble()/info.size.width,plan.dimensions.height.toDouble()/info.size.height)
+            val fill=options.portrait && options.photoFill
+            val wanted=if(fill) maxOf(plan.dimensions.width.toDouble()/info.size.width,plan.dimensions.height.toDouble()/info.size.height)
+                else minOf(plan.dimensions.width.toDouble()/info.size.width,plan.dimensions.height.toDouble()/info.size.height)
+            // Bound even extreme panoramas; the crop mode may upscale the selected region.
+            val scale=minOf(1.0,wanted,4096.0/maxOf(info.size.width,info.size.height))
             decoder.setTargetSize((info.size.width*scale).roundToInt().coerceAtLeast(1),(info.size.height*scale).roundToInt().coerceAtLeast(1))
             decoder.allocator=ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
@@ -210,10 +214,8 @@ class StudioEngine(private val context: Context) {
             val h=if(options.portrait) plan.dimensions.height else source.height
             val out=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
             try {
-                val canvas=Canvas(out); canvas.drawColor(Color.WHITE)
-                val scale=minOf(1f,w.toFloat()/source.width,h.toFloat()/source.height)
-                val sw=source.width*scale; val sh=source.height*scale
-                canvas.drawBitmap(source,null,RectF((w-sw)/2,(h-sh)/2,(w+sw)/2,(h+sh)/2),Paint(Paint.FILTER_BITMAP_FLAG))
+                val canvas=Canvas(out)
+                drawPhotoCanvas(canvas,source,w,h,options)
                 source.recycle()
                 improvePhoto(out,options.denoise,options.enhance,smart=options.statusPreset!=null)
                 var quality=plan.jpeg
