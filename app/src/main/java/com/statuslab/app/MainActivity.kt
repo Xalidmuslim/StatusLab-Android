@@ -22,8 +22,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +67,7 @@ private fun shareFile(context:Context,file:File,target:String?=null) {
         context.startActivity(if(target==null) Intent.createChooser(intent,"Поделиться файлом") else intent)
     } catch(e:Exception) { Toast.makeText(context,"Приложение недоступно или файл удалён",Toast.LENGTH_LONG).show() }
 }
+@androidx.annotation.RequiresApi(29)
 private suspend fun saveGallery(context:Context,file:File):Uri = withContext(Dispatchers.IO) {
     check(Build.VERSION.SDK_INT>=29)
     val video=file.extension=="mp4"
@@ -209,7 +210,8 @@ fun StudioScreen() {
         }
     }) { padding ->
         key(tab) {
-            Column(Modifier.fillMaxSize().padding(padding).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(padding).safeDrawingPadding(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                item { Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
                 Text("StatusLab",style=MaterialTheme.typography.headlineLarge)
                 Text(listOf("Smart Studio · локальная обработка","История обработки","Настройки и конфиденциальность")[tab],color=MaterialTheme.colorScheme.onSurfaceVariant)
                 if(state.busy) {
@@ -220,8 +222,10 @@ fun StudioScreen() {
                         OutlinedButton(onClick={state.cancel(context)}) { Text("Отменить обработку") }
                     } }
                 }
+                } }
                 when(tab) {
                     0 -> {
+                        item { Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         Button(enabled=!state.busy,onClick={picker.launch(arrayOf("image/*","video/*"))},modifier=Modifier.fillMaxWidth()) { Text("Выбрать фото и видео · до 20") }
                         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
                         AnimatedVisibility(visible=selected.isNotEmpty()) {
@@ -264,8 +268,8 @@ fun StudioScreen() {
                         }
                         if(!state.busy && state.status.isNotBlank()) Text(state.status,style=MaterialTheme.typography.titleMedium)
                         state.errors.forEach { Text(it,color=MaterialTheme.colorScheme.error) }
-                        state.outputs.forEach { out ->
-                            key(out.file.name) {
+                        } }
+                        items(state.outputs,key={it.file.name}) { out ->
                                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                     Preview(Uri.fromFile(out.file),out.facts.video,Modifier.fillMaxWidth().height(190.dp))
                                     Text(if(out.copied) "Оригинал без перекодирования" else if(out.fallback) "Резервное кодирование" else "Обработано",style=MaterialTheme.typography.titleMedium)
@@ -283,13 +287,11 @@ fun StudioScreen() {
                                     }
                                     ExportActions(out.file)
                                 } }
-                            }
                         }
                     }
                     1 -> {
-                        Text("Временная история · 7 дней")
-                        if(history.isEmpty()) Text("История пока пуста")
-                        history.take(100).forEach { file -> key(file.name) {
+                        item { Column { Text("Временная история · 7 дней");if(history.isEmpty()) Text("История пока пуста") } }
+                        items(history,key={it.name}) { file ->
                             OutlinedCard(onClick={historySelected=if(historySelected==file) null else file},modifier=Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(12.dp)) {
                                     Text(if(file.extension=="mp4") "Видео · ${sizeLabel(file.length())}" else "Фото · ${sizeLabel(file.length())}")
@@ -297,9 +299,10 @@ fun StudioScreen() {
                                     if(historySelected==file) { Preview(Uri.fromFile(file),file.extension=="mp4",Modifier.fillMaxWidth().height(160.dp));ExportActions(file) }
                                 }
                             }
-                        } }
+                        }
                     }
                     2 -> {
+                        item { Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                         Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.")
                         if(Build.VERSION.SDK_INT>=33) OutlinedButton(onClick={notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}) { Text("Разрешить уведомления") }
@@ -310,6 +313,7 @@ fun StudioScreen() {
                             confirm=false;scope.launch { withContext(Dispatchers.IO) { historyFiles(context).forEach { it.delete() } };history=emptyList();StudioState.outputs=emptyList();compareOutput=null }
                         }) { Text("Удалить") }},dismissButton={TextButton(onClick={confirm=false}) { Text("Отмена") }})
                         Text("StatusLab 0.2.0 · тестовая версия",style=MaterialTheme.typography.bodySmall)
+                        } }
                     }
                 }
             }

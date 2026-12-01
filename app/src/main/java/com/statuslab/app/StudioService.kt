@@ -32,15 +32,18 @@ object StudioState {
         catch(e:Exception) { this.request=null;busy=false;errors=listOf(e.localizedMessage ?: "Не удалось запустить обработку") }
     }
     fun cancel(context:Context) {
-        if(busy) context.stopService(Intent(context,StudioService::class.java))
+        if(busy) {
+            runCatching { context.startService(Intent(context,StudioService::class.java).setAction(StudioService.CANCEL)) }
+        }
     }
 }
 
 class StudioService: Service() {
-    companion object { const val START="com.statuslab.app.START"; private const val CHANNEL="statuslab_processing"; private const val ID=4102 }
+    companion object { const val START="com.statuslab.app.START"; const val CANCEL="com.statuslab.app.CANCEL"; private const val CHANNEL="statuslab_processing"; private const val ID=4102 }
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var worker: Job?=null
     private var completed=false
+    private var lastNotificationAt=0L
     private val manager get()=getSystemService(NotificationManager::class.java)
     override fun onBind(intent:Intent?):IBinder?=null
     private fun notification(title:String, message:String, ongoing:Boolean, progress:Int=-1):Notification {
@@ -55,6 +58,11 @@ class StudioService: Service() {
         if(Build.VERSION.SDK_INT<33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) manager.notify(ID,n)
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        if(intent?.action==CANCEL) {
+            StudioState.status="Отмена…";worker?.cancel()
+            if(worker==null) { StudioState.request=null;StudioState.busy=false;stopSelf() }
+            return START_NOT_STICKY
+        }
         if(worker?.isActive==true) return START_NOT_STICKY
         val request=StudioState.request
         manager.createNotificationChannel(NotificationChannel(CHANNEL,"Обработка StatusLab",NotificationManager.IMPORTANCE_LOW))
@@ -67,7 +75,10 @@ class StudioService: Service() {
                 withContext(Dispatchers.IO) { cleanExpired(applicationContext) }
                 StudioEngine(applicationContext).process(request,{ message,pct ->
                     StudioState.status=message;StudioState.progress=pct
-                    notifyIfAllowed(notification("StatusLab",message,true,pct))
+                    val now=android.os.SystemClock.elapsedRealtime()
+                    if(now-lastNotificationAt>=750 || pct==100 || pct<0) {
+                        lastNotificationAt=now;notifyIfAllowed(notification("StatusLab",message,true,pct))
+                    }
                 },{ StudioState.outputs=StudioState.outputs+it },{ StudioState.errors=StudioState.errors+it })
                 completed=true
                 StudioState.status="Готово: ${StudioState.outputs.size} файлов"

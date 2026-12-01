@@ -219,6 +219,7 @@ class StudioEngine(private val context: Context) {
     suspend fun process(request: StudioRequest, status:(String,Int)->Unit, output:(StudioOutput)->Unit, failure:(String)->Unit) {
         require(request.files.isNotEmpty() && request.files.size<=20)
         val directory=withContext(Dispatchers.IO) { studioExports(context) }
+        var totalParts=0
         request.files.forEachIndexed { index,uri ->
             currentCoroutineContext().ensureActive()
             try {
@@ -226,6 +227,8 @@ class StudioEngine(private val context: Context) {
                 val input=withContext(Dispatchers.IO) { inspectStudio(context,uri) }
                 val plan=planQuality(input.facts,request.options)
                 val segments=if(input.facts.video) splitSegments(input.facts.durationMs,request.options.segmentSeconds) else listOf(Segment(0,0))
+                check(totalParts+segments.size<=500) { "Лимит очереди: 500 выходных файлов" }
+                totalParts+=segments.size
                 segments.forEachIndexed { part,segment ->
                     currentCoroutineContext().ensureActive()
                     val file=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+(if(input.facts.video) ".mp4" else ".jpg"))
