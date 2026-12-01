@@ -726,7 +726,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                         Toast.makeText(context,"Диагностика скопирована",Toast.LENGTH_SHORT).show()
                                     }
                                 },modifier=Modifier.fillMaxWidth()) { Text("Скопировать диагностику ошибки") }
-                                Text("StatusLab 0.4.1 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.4.2 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

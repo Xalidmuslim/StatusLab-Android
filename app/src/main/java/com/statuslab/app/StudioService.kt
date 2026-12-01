@@ -10,11 +10,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.compose.runtime.*
-import androidx.core.app.ServiceCompat
 import kotlinx.coroutines.*
 import java.io.File
 
@@ -73,8 +71,13 @@ class StudioService: Service() {
         val startupError=guardForegroundStart {
             try {
                 manager.createNotificationChannel(NotificationChannel(CHANNEL,"Обработка StatusLab",NotificationManager.IMPORTANCE_LOW))
-                val type=if(Build.VERSION.SDK_INT>=35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else if(Build.VERSION.SDK_INT>=29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-                ServiceCompat.startForeground(this,ID,notification("StatusLab","Подготовка файлов",true),type)
+                val notice=notification("StatusLab","Подготовка файлов",true)
+                // Do not call ServiceCompat: its allowed-type mask can drop MEDIA_PROCESSING.
+                if(Build.VERSION.SDK_INT>=29) {
+                    val type=requireNotNull(foregroundTypeForSdk(Build.VERSION.SDK_INT))
+                    check(type!=0) { "Не указан тип службы обработки" }
+                    startForeground(ID,notice,type)
+                } else startForeground(ID,notice)
             } catch(e:Exception) {
                 ProcessingDiagnostics.record(this,"Foreground service",e);throw e
             }

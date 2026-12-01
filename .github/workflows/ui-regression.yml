@@ -5,6 +5,7 @@ on:
       - feature/statuslab-0.3-studio-pro
       - feature/statuslab-0.4-whatsapp-lab
       - fix/statuslab-0.4.1-processing-crash
+      - fix/statuslab-0.4.2-foreground-type
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,10 +43,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: gradle --no-daemon :app:connectedDebugAndroidTest
-      - name: Capture crash log
-        if: failure()
-        run: adb logcat -d -b crash > crash-log.txt || true
+          script: gradle --no-daemon :app:connectedDebugAndroidTest || { timeout 15s adb logcat -d -b crash > crash-log.txt || true; exit 1; }
       - name: Upload crash log
         if: failure()
         uses: actions/upload-artifact@v4
