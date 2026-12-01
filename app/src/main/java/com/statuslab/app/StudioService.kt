@@ -25,12 +25,15 @@ object StudioState {
     internal var request: StudioRequest?=null
     fun start(context: Context, request: StudioRequest) {
         if(busy) return
+        if(!ProjectStore(context).markInterrupted(request)) {
+            errors=listOf("Не удалось сохранить очередь обработки");status="Ошибка запуска";return
+        }
         this.request=request; outputs=emptyList();errors=emptyList();busy=true;status="Подготовка";progress=-1
         val error=guardForegroundStart {
             try { context.startForegroundService(Intent(context,StudioService::class.java).setAction(StudioService.START)) }
             catch(e:Exception) { ProcessingDiagnostics.record(context,"Запуск службы",e);throw e }
         }
-        if(error!=null) { this.request=null;busy=false;progress=-1;status="Ошибка запуска";errors=listOf(error) }
+        if(error!=null) { this.request=null;busy=false;progress=-1;status="Ошибка запуска";errors=listOf(error);ProjectStore(context).clearInterrupted() }
     }
     fun cancel(context:Context) {
         if(busy) {
@@ -63,7 +66,7 @@ class StudioService: Service() {
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         if(intent?.action==CANCEL) {
             StudioState.status="Отмена…";worker?.cancel()
-            if(worker==null) { StudioState.request=null;StudioState.busy=false;stopSelf() }
+            if(worker==null) { StudioState.request=null;StudioState.busy=false;ProjectStore(this).clearInterrupted();stopSelf() }
             return START_NOT_STICKY
         }
         if(worker?.isActive==true) return START_NOT_STICKY
@@ -85,6 +88,7 @@ class StudioService: Service() {
         if(startupError!=null) {
             StudioState.request=null;StudioState.errors=listOf(startupError)
             StudioState.status="Ошибка запуска";StudioState.progress=-1
+            ProjectStore(this).clearInterrupted()
             stopSelf(startId);StudioState.busy=false
             return START_NOT_STICKY
         }
@@ -105,7 +109,11 @@ class StudioService: Service() {
                     }
                 },{ StudioState.outputs=StudioState.outputs+it },{ StudioState.errors=StudioState.errors+it })
                 completed=true
-                StudioState.status="Готово: ${StudioState.outputs.size} файлов"
+                StudioState.status=when {
+                    StudioState.errors.isEmpty()->"Готово: ${StudioState.outputs.size} файлов"
+                    StudioState.outputs.isEmpty()->"Обработка не завершена"
+                    else->"Готово: ${StudioState.outputs.size} файлов · ошибок: ${StudioState.errors.size}"
+                }
             } catch(e:CancellationException) { StudioState.status="Обработка отменена";throw e }
               catch(e:OutOfMemoryError) {
                 ProcessingDiagnostics.record(this@StudioService,"Недостаточно памяти",e)
@@ -118,7 +126,8 @@ class StudioService: Service() {
                 StudioState.progress=-1
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 if(completed) runCatching { notifyIfAllowed(notification("StatusLab",StudioState.status,false)) }
-                stopSelf(startId)
+                ProjectStore(this@StudioService).clearInterrupted()
+                stopSelf()
                 StudioState.busy=false
             }
         }
@@ -133,6 +142,9 @@ class StudioService: Service() {
 }
 fun cleanExpired(context:Context) {
     val cutoff=System.currentTimeMillis()-7L*24*60*60*1000
-    studioExports(context).listFiles()?.filter { it.isFile && it.lastModified()<cutoff }?.forEach { it.delete() }
+    exportDirectories(context).flatMap { it.listFiles()?.toList().orEmpty() }
+        .filter { it.isFile && it.lastModified()<cutoff && (isCompletedExportName(it.name) || it.name.startsWith("pending_") || it.name.startsWith("retry_")) }
+        .forEach { it.delete() }
 }
-fun historyFiles(context:Context):List<File> = studioExports(context).listFiles()?.filter { it.isFile && it.length()>0 && (it.extension=="mp4" || it.extension=="jpg") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+fun historyFiles(context:Context):List<File> = exportDirectories(context).flatMap { it.listFiles()?.toList().orEmpty() }
+    .filter { it.isFile && it.length()>0 && isCompletedExportName(it.name) }.sortedByDescending { it.lastModified() }

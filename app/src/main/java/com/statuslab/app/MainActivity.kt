@@ -144,12 +144,12 @@ private fun VideoPreview(uri:Uri) {
     AndroidView(factory={view},modifier=Modifier.fillMaxWidth().height(260.dp))
 }
 @Composable
-internal fun ComparePreview(before:Uri,after:Uri,video:Boolean) {
+internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long=0L) {
     val context=LocalContext.current
-    val pair by produceState<Pair<ImageBitmap?,ImageBitmap?>>(null to null,before,after,video) {
+    val pair by produceState<Pair<ImageBitmap?,ImageBitmap?>>(null to null,before,after,video,beforeTimeUs) {
         value=null to null
         val edge=if(video) 1280 else 2560
-        value=withContext(Dispatchers.IO) { thumb(context,before,video,edge)?.asImageBitmap() to thumb(context,after,video,edge)?.asImageBitmap() }
+        value=withContext(Dispatchers.IO) { thumb(context,before,video,edge,beforeTimeUs,video)?.asImageBitmap() to thumb(context,after,video,edge,0L,video)?.asImageBitmap() }
     }
     var position by remember(before,after,video) { mutableFloatStateOf(0.5f) }
     var viewport by remember(before,after,video) { mutableStateOf(CompareViewport()) }
@@ -210,7 +210,7 @@ internal fun ComparePreview(before:Uri,after:Uri,video:Boolean) {
         TextButton(onClick={viewport=CompareViewport();position=0.5f}) { Text("Сбросить") }
     }
     Text("Разведите два пальца для увеличения. Перемещайте увеличенную область одним пальцем.",style=MaterialTheme.typography.bodySmall)
-    if(video) Text("Сравнивается первый кадр, не всё видео.",style=MaterialTheme.typography.bodySmall)
+    if(video) Text("Сравнивается начало соответствующего фрагмента, не всё видео.",style=MaterialTheme.typography.bodySmall)
     else Text("Предпросмотр до 2560 px; увеличение не восстанавливает потерянные детали.",style=MaterialTheme.typography.bodySmall)
     if(kotlin.math.abs((a.width.toFloat()/a.height)/(b.width.toFloat()/b.height)-1f)>0.025f)
         Text("Пропорции различаются: изображения вписаны отдельно, пиксельное совпадение не гарантируется.",style=MaterialTheme.typography.bodySmall)
@@ -517,8 +517,12 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
     val resultScroll=rememberLazyListState()
     val historyScroll=rememberLazyListState()
     val settingsScroll=rememberLazyListState()
-    var selected by remember { mutableStateOf(initialSelection.distinct().take(20)) }
-    var settings by remember { mutableStateOf(MediaQualitySettings(photo=QualityOptions(statusPreset=StatusPreset.AUTO,copyCompatible=false),video=QualityOptions(statusPreset=StatusPreset.AUTO))) }
+    val projectStore=remember { ProjectStore(context) }
+    val restored=remember { projectStore.load() }
+    var selected by remember { mutableStateOf(if(initialSelection.isNotEmpty()) initialSelection.distinct().take(20) else restored.files) }
+    var settings by remember { mutableStateOf(restored.settings) }
+    var interrupted by remember { mutableStateOf(projectStore.interrupted()) }
+    LaunchedEffect(selected,settings) { if(initialSelection.isEmpty()) projectStore.save(selected,settings) }
     val lab=remember { LabUiState() }
     var photoCalibration by remember { mutableStateOf(LabStore(context).get(false)) }
     var videoCalibration by remember { mutableStateOf(LabStore(context).get(true)) }
@@ -562,6 +566,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
             inspected=previews
         }
     }
+    LaunchedEffect(state.busy) { interrupted=if(state.busy) null else projectStore.interrupted() }
     LaunchedEffect(tab,state.busy,state.outputs.size) {
         if(tab==1 && !state.busy) history=withContext(Dispatchers.IO) { historyFiles(context) }
     }
@@ -625,6 +630,21 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 }
                             }
                         }
+                        if(interrupted!=null && !state.busy) item {
+                            Card(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    Text("Обработка была прервана",style=MaterialTheme.typography.titleMedium)
+                                    Text("Готовые файлы сохранены в истории. Повтор начнёт очередь заново и может создать копии.",style=MaterialTheme.typography.bodySmall)
+                                    Button(onClick={
+                                        val job=interrupted ?: return@Button
+                                        if(job.lab==null) { selected=job.files;settings=job.settings;pageName=StudioPage.EDITOR.name }
+                                        else pageName=StudioPage.LAB.name
+                                        state.start(context,job);interrupted=null
+                                    },modifier=Modifier.fillMaxWidth()) { Text("Повторить обработку") }
+                                    TextButton(onClick={projectStore.clearInterrupted();interrupted=null}) { Text("Не повторять") }
+                                }
+                            }
+                        }
                         if(selected.isNotEmpty()) item {
                             OutlinedButton(onClick={tick();pageName=StudioPage.EDITOR.name},modifier=Modifier.fillMaxWidth()) { Text("Вернуться к текущему проекту") }
                         }
@@ -677,6 +697,9 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     Preview(Uri.fromFile(out.file),out.facts.video,Modifier.fillMaxWidth().height(210.dp))
                                     Text(if(out.copied) "Оригинал без перекодирования" else if(out.fallback) "Резервное кодирование" else "Обработано",style=MaterialTheme.typography.titleMedium)
                                     FactsText(out.facts,out.file.length())
+                                    exportSavings(out.sourceBytes,out.file.length())?.let { saved ->
+                                        Text(if(saved>=0) "Размер меньше на %.1f%%".format(saved) else "Размер больше на %.1f%%".format(-saved),style=MaterialTheme.typography.bodySmall)
+                                    }
                                     if(!out.facts.video) {
                                         out.photoPreset?.let { Text("Профиль: ${it.label}",style=MaterialTheme.typography.bodySmall) }
                                         out.actualJpeg?.let { Text("Экспорт JPEG: $it%",style=MaterialTheme.typography.bodySmall) }
@@ -691,7 +714,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     OutlinedButton(onClick={tick();compareOutput=if(compareOutput==out) null else out;published=null},modifier=Modifier.fillMaxWidth()) { Text("Сравнить до / после") }
                                     AnimatedVisibility(compareOutput==out) {
                                         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                                            ComparePreview(out.original,Uri.fromFile(out.file),out.facts.video)
+                                            ComparePreview(out.original,Uri.fromFile(out.file),out.facts.video,comparisonTimeUs(out.sourceSegment,0L))
                                             OutlinedButton(onClick={publishedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))}) { Text("Импортировать полученный статус") }
                                             published?.let { uri -> Text("Локальный экспорт / полученный файл");ComparePreview(Uri.fromFile(out.file),uri,out.facts.video) }
                                         }
@@ -758,7 +781,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                     Text("Обработка и уведомления",style=MaterialTheme.typography.titleLarge)
-                                    Text("Обработка продолжается в foreground service. При принудительной остановке или завершении процесса очередь не восстанавливается.",style=MaterialTheme.typography.bodySmall)
+                                    Text("Обработка продолжается в фоне. После завершения процесса можно повторить сохранённую очередь с начала. Готовые файлы остаются в истории.",style=MaterialTheme.typography.bodySmall)
                                     if(Build.VERSION.SDK_INT>=33) OutlinedButton(onClick={notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}) { Text("Разрешить уведомления") }
                                 }
                             }
@@ -767,7 +790,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
                                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                     Text("Временные файлы",style=MaterialTheme.typography.titleLarge)
-                                    Text("История хранится в кэше до 7 дней. Android может очистить её раньше.",style=MaterialTheme.typography.bodySmall)
+                                    Text("Новые результаты хранятся во внутреннем хранилище до 7 дней. Старые файлы кэша могут быть удалены Android раньше. Сохраните важные файлы в галерею.",style=MaterialTheme.typography.bodySmall)
                                     var confirm by remember { mutableStateOf(false) }
                                     OutlinedButton(enabled=!state.busy,onClick={confirm=true}) { Text("Очистить временную историю") }
                                     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Удалить временные файлы?")},text={Text("Копии, сохранённые в галерею, останутся.")},confirmButton={TextButton(onClick={
@@ -781,7 +804,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.4.4 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.4.5 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

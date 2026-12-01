@@ -8,6 +8,7 @@ on:
       - fix/statuslab-0.4.2-foreground-type
       - fix/statuslab-0.4.3-photo-quality
       - fix/statuslab-0.4.4-photo-compare
+      - fix/statuslab-0.4.5-stabilization
   workflow_dispatch:
 permissions:
   contents: read

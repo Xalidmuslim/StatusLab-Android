@@ -37,14 +37,16 @@ data class StudioOutput(
     val file: File,val mime: String,val facts: MediaFacts,
     val copied: Boolean,val fallback: Boolean,val original: Uri,
     val trial: TrialTag? = null,val requestedPlan: QualityPlan? = null,val targetExceeded:Boolean = false,
-    val photoPreset:StatusPreset?=null,val actualJpeg:Int?=null
+    val photoPreset:StatusPreset?=null,val actualJpeg:Int?=null,
+    val sourceSegment:Segment?=null,val sourceBytes:Long?=null
 )
 data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION)
 data class LabRequest(val session:String,val whatsappVersion:String,val route:String)
 data class StudioRequest(val files: List<Uri>,val settings: MediaQualitySettings,val lab:LabRequest?=null)
 
 private fun mimeOfFile(file: File) = if(file.extension.equals("mp4",true)) "video/mp4" else "image/jpeg"
-fun studioExports(context: Context): File = File(context.cacheDir,"exports").apply { check(isDirectory || mkdirs()) }
+fun studioExports(context: Context): File = File(context.filesDir,"exports").apply { check(isDirectory || mkdirs()) }
+internal fun exportDirectories(context:Context)=listOf(studioExports(context),File(context.cacheDir,"exports"))
 
 fun thumb(context: Context, uri: Uri, video: Boolean, edge: Int = 640, timeUs: Long = 0, exactFrame:Boolean=false): Bitmap? =
     runCatching {
@@ -274,8 +276,9 @@ class StudioEngine(private val context: Context) {
                     currentCoroutineContext().ensureActive()
                     val plan=planQuality(input.facts,options,if(input.facts.video) segment.endMs-segment.startMs else null)
                     var actualPlan=plan
-                    val file=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+(if(input.facts.video) ".mp4" else ".jpg"))
-                    val mime=mimeOfFile(file)
+                    val finalFile=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+(if(input.facts.video) ".mp4" else ".jpg"))
+                    val file=File(directory,"pending_"+finalFile.name)
+                    val mime=mimeOfFile(finalFile)
                     var copied=false;var fallback=false;var complete=false;var jpegQuality:Int?=null
                     try {
                         val estimate=if(plan.copyOriginal) input.bytes ?: 128_000_000 else if(input.facts.video) ((segment.endMs-segment.startMs)*(plan.bitrate.toLong()+192_000)/8000L).coerceAtLeast(8_000_000) else 32_000_000L
@@ -302,11 +305,12 @@ class StudioEngine(private val context: Context) {
                                     try {
                                         video(input,if(fallback) options.copy(denoise=false) else options,next,segment,alternative) { status("$label · коррекция размера",it) }
                                         if(alternative.length() in 1 until file.length()) {
-                                            if(alternative.renameTo(file)) actualPlan=next
+                                            val retryFacts=withContext(Dispatchers.IO) { inspectStudio(context,Uri.fromFile(alternative),mime,false).facts }
+                                            if(retryFacts.video && retryFacts.durationMs>0 && alternative.renameTo(file)) actualPlan=next
                                         }
                                     } catch(ex:CancellationException) { throw ex }
                                       catch(ex:Exception) {
-                                          if(ex !is ExportException && !isRecoverableCodecError(ex)) throw ex
+                                          // A failed optional retry must not destroy the first export.
                                           ProcessingDiagnostics.record(context,"Повторное кодирование",ex)
                                           /* Сохраняем первый экспорт. */
                                       }
@@ -319,7 +323,11 @@ class StudioEngine(private val context: Context) {
                             inspectStudio(context,Uri.fromFile(file),mime,false).facts
                         }
                         val target=if(input.facts.video) actualPlan.videoTargetBytes else actualPlan.jpegTargetBytes
-                        output(StudioOutput(file,mime,facts,copied,fallback,input.uri,trial,actualPlan,target>0 && file.length()>target,if(input.facts.video) null else options.statusPreset,jpegQuality));complete=true
+                        val exceeded=target>0 && file.length()>target
+                        withContext(Dispatchers.IO) { check(file.renameTo(finalFile)) { "Не удалось завершить запись файла" } }
+                        complete=true
+                        val fullSource=!input.facts.video || (segment.startMs==0L && segment.endMs==input.facts.durationMs)
+                        output(StudioOutput(finalFile,mime,facts,copied,fallback,input.uri,trial,actualPlan,exceeded,if(input.facts.video) null else options.statusPreset,jpegQuality,if(input.facts.video) segment else null,input.bytes.takeIf { fullSource }))
                     } finally { if(!complete) file.delete() }
                 }
             } catch(e:CancellationException) { throw e }
