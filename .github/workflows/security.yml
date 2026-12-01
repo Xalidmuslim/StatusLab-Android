@@ -5,6 +5,7 @@ on:
       - main
       - fix/statuslab-0.4.5-stabilization
       - fix/statuslab-0.4.6-release-stabilization
+      - feature/statuslab-0.5-smart-quality
   pull_request:
   workflow_dispatch:
 permissions:
