@@ -1,4 +1,4 @@
-# StatusLab 0.3.0 Smart Studio (candidate)
+# StatusLab 0.4.0 Smart Studio (candidate)
 
 Нативный Android-оптимизатор медиафайлов. Kotlin, Compose, Media3 1.8.0. Существующая версия 0.1.0 сохранена в main до проверки кандидата.
 
@@ -18,3 +18,9 @@ CI: Gradle 8.13, JDK 17, Android SDK 36. Запуск `gradle :app:testDebugUnit
 Фото и видео: раздельные кнопки выбора, независимые настройки качества и фильтров, правильные единицы измерения. Смешанный пакет сохраняет обе группы настроек; обработчик выбирает их по фактическому типу файла.
 
 Studio Pro: отдельные экраны главной, проекта и результата, плавающая навигация, фиксированное действие обработки, компактные технические метрики, расширенные настройки по типу медиа, темы System/Light/Dark с сохранением, отключаемая тактильная отдача, векторный знак. Движок и foreground service не менялись. Реальную плавность и вид проверять на устройстве.
+
+## WhatsApp Adaptive (experimental, 2026-12-01.1)
+
+Separate photo and video profiles, 5–30 MB target per clip; 15 MB default (decimal MB, not an official WhatsApp threshold). 5% overhead reserve, 30/60 FPS caps (no invented frames), H.264 and requested AAC 96/128 kbps, requested 2s keyframes, HDR tone mapping; actual output metadata is inspected. Long clips may exceed a target; one size-retry from original, no endless loop. Smart JPEG starts at 86–95 and reduces in steps to content-dependent floor. Legacy mode available by disabling Adaptive. No guaranteed upload quality or codec success.
+
+WhatsApp Lab: one original, three experimental variants, publish each manually by same route, import the corresponding received file from a second device. Record actual WhatsApp version manually. SSIM/PSNR are approximate luminance measurements on normalized 384px images or three corresponding video timestamps; geometry/duration mismatch rejected, no full-video or color metric. Choose best of at least two measured distinct presets with no fallback or oversize, save locally per media kind/version/route; manual reuse only. Avoid screenshots, edited clips, re-encoded transfers. No WhatsApp API or access to private folders. Calibration is device/content/route dependent, not universal. 

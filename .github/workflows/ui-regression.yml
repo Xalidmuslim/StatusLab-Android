@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/statuslab-0.3-studio-pro
+      - feature/statuslab-0.4-whatsapp-lab
   workflow_dispatch:
 permissions:
   contents: read

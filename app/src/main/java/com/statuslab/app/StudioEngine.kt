@@ -299,8 +299,7 @@ class StudioEngine(private val context: Context) {
                                     try {
                                         video(input,if(fallback) options.copy(denoise=false) else options,next,segment,alternative) { status("$label · коррекция размера",it) }
                                         if(alternative.length() in 1 until file.length()) {
-                                            check(alternative.renameTo(file)) { "Не удалось заменить экспорт" }
-                                            actualPlan=next
+                                            if(alternative.renameTo(file)) actualPlan=next
                                         }
                                     } catch(ex:CancellationException) { throw ex }
                                       catch(_:ExportException) { /* Сохраняем первый исправный экспорт. */ }

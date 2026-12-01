@@ -167,7 +167,7 @@ private fun Metric(label:String,value:String,modifier:Modifier=Modifier) {
     }
 }
 @Composable
-private fun FactsText(facts:MediaFacts,bytes:Long?) {
+internal fun FactsText(facts:MediaFacts,bytes:Long?) {
     Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.background,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.fillMaxWidth().padding(4.dp)) {
             Row {
@@ -186,7 +186,7 @@ private fun FactsText(facts:MediaFacts,bytes:Long?) {
     }
 }
 @Composable
-private fun ExportActions(file:File) {
+internal fun ExportActions(file:File) {
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     val document=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(fileMime(file))) { uri ->
@@ -219,7 +219,7 @@ private fun Option(label:String,description:String,checked:Boolean,enabled:Boole
 }
 
 @Composable
-internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:Boolean,input:StudioInput?,onChange:(QualityOptions)->Unit) {
+internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:Boolean,input:StudioInput?,calibration:CalibratedProfile?=null,onChange:(QualityOptions)->Unit) {
     val tick=studioTick()
     var advanced by rememberSaveable(isVideo) { mutableStateOf(false) }
     val colors=MaterialTheme.colorScheme
@@ -240,6 +240,9 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                             Text("${p.dimensions.width} × ${p.dimensions.height} · ${p.scene.label}",color=colors.onPrimaryContainer)
                             Text(if(p.copyOriginal) "Без локального перекодирования" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else "JPEG ${p.jpeg}%",style=MaterialTheme.typography.bodySmall,color=colors.onPrimaryContainer)
                             if(isVideo && p.toneMap) Text("HDR → SDR",color=colors.onPrimaryContainer)
+                            if(p.frameCap>0) Text("До ${p.frameCap} FPS · ключевые кадры ${p.keyframeSeconds.toInt()} сек.",style=MaterialTheme.typography.bodySmall)
+                            if(p.videoTargetBytes>0) Text("Цель до ${p.videoTargetBytes/1_000_000} МБ на фрагмент · не гарантия",style=MaterialTheme.typography.bodySmall)
+                            if(p.jpegTargetBytes>0) Text("Smart JPEG · цель ${sizeLabel(p.jpegTargetBytes)}",style=MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -247,6 +250,36 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         }
         Text("Профиль качества",style=MaterialTheme.typography.titleLarge)
         Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        Option("WhatsApp Adaptive","Экспериментальные профили · $STATUS_PROFILE_VERSION",options.statusPreset!=null,enabled) { onChange(options.copy(statusPreset=if(it) StatusPreset.AUTO else null)) }
+        if(options.statusPreset!=null) {
+            val presets=StatusPreset.entries.filter { isVideo || it!=StatusPreset.SMOOTH }
+            presets.forEach { preset ->
+                val selected=options.statusPreset==preset
+                Surface(shape=MaterialTheme.shapes.medium,color=if(selected) colors.primaryContainer else colors.surface,border=BorderStroke(1.dp,if(selected) colors.primary else colors.outlineVariant)) {
+                    Row(Modifier.fillMaxWidth().selectable(selected=selected,enabled=enabled,role=Role.RadioButton,onClick={tick();onChange(options.copy(statusPreset=preset))}).padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(preset.label,style=MaterialTheme.typography.titleMedium)
+                            Text(if(isVideo) when(preset) {
+                                StatusPreset.AUTO->"Smart Bitrate · до 30 FPS"
+                                StatusPreset.COMPAT->"До 720p · 30 FPS · AAC 96"
+                                StatusPreset.DETAIL->"До 1080p · 30 FPS · AAC 128"
+                                StatusPreset.SMOOTH->"До 1080p · до 60 FPS · AAC 128"
+                            } else when(preset) { StatusPreset.COMPAT->"До 1280 px · компактный JPEG";StatusPreset.AUTO->"До 1920 px · Smart JPEG";else->"До 1920 px · детализация текста" },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                        }
+                        RadioButton(selected,onClick=null,enabled=enabled)
+                    }
+                }
+            }
+            if(isVideo) {
+                Text("Целевой размер: ${options.targetMb} МБ на фрагмент",style=MaterialTheme.typography.titleMedium)
+                Slider(value=options.targetMb.toFloat(),onValueChange={onChange(options.copy(targetMb=it.roundToInt()))},valueRange=5f..30f,steps=24,enabled=enabled)
+                Text("При низком бюджете разрешение снижается. Размер проверяется после экспорта.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+            }
+            if(calibration!=null) {
+                OutlinedButton(enabled=enabled,onClick={tick();onChange(options.copy(statusPreset=calibration.preset,targetMb=15))},modifier=Modifier.fillMaxWidth()) { Text("Применить калиброванный профиль") }
+                Text("WhatsApp ${calibration.whatsappVersion} · ${calibration.route} · ${calibration.preset.label}. Проверьте актуальность версии.",style=MaterialTheme.typography.bodySmall)
+            }
+        } else {
         val modes=listOf<Profile?>(null)+Profile.entries
         modes.forEach { mode ->
             val selected=options.profile==mode
@@ -261,11 +294,13 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                 }
             }
         }
+        }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Option("Формат 9:16","Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
                 HorizontalDivider(color=colors.outlineVariant)
-                Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                if(options.statusPreset==null) Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                else Text("Adaptive использует перекодирование. Для копирования совместимых оригиналов отключите Adaptive.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
         }
         OutlinedCard(onClick={tick();advanced=!advanced},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=colors.surface)) {
@@ -422,7 +457,11 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
     val historyScroll=rememberLazyListState()
     val settingsScroll=rememberLazyListState()
     var selected by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var settings by remember { mutableStateOf(MediaQualitySettings()) }
+    var settings by remember { mutableStateOf(MediaQualitySettings(photo=QualityOptions(statusPreset=StatusPreset.AUTO),video=QualityOptions(statusPreset=StatusPreset.AUTO))) }
+    val lab=remember { LabUiState() }
+    var photoCalibration by remember { mutableStateOf(LabStore(context).get(false)) }
+    var videoCalibration by remember { mutableStateOf(LabStore(context).get(true)) }
+    val labScroll=rememberLazyListState()
     var inspected by remember { mutableStateOf<List<StudioInput>>(emptyList()) }
     var selectedTypes by remember { mutableStateOf<List<Boolean>?>(null) }
     var error by remember { mutableStateOf("") }
@@ -496,7 +535,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
             }
         }) { padding ->
         Crossfade(targetState=route,animationSpec=tween(180),modifier=Modifier.fillMaxSize().padding(padding),label="studio-route") { visible ->
-            val scroll=when(visible) { StudioPage.HOME.name->homeScroll;StudioPage.EDITOR.name->editorScroll;StudioPage.RESULT.name->resultScroll;"HISTORY"->historyScroll;else->settingsScroll }
+            val scroll=when(visible) { StudioPage.HOME.name->homeScroll;StudioPage.EDITOR.name->editorScroll;StudioPage.RESULT.name->resultScroll;StudioPage.LAB.name->labScroll;"HISTORY"->historyScroll;else->settingsScroll }
             LazyColumn(state=scroll,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=16.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
                 item {
                     Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -504,6 +543,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                             StudioPage.HOME.name -> StudioHeader("StatusLab","SMART STUDIO")
                             StudioPage.EDITOR.name -> StudioHeader(if(selectedTypes?.all { !it }==true) "Фото" else if(selectedTypes?.all { it }==true) "Видео" else "Новый проект","${selected.size} файлов · Настройки обработки",::goBack)
                             StudioPage.RESULT.name -> StudioHeader("Результат","${state.outputs.size} готовых файлов",::goBack)
+                            StudioPage.LAB.name -> StudioHeader("WhatsApp Lab","Эксперименты и калибровка",::goBack)
                             "HISTORY" -> StudioHeader("История","Последние обработанные файлы")
                             else -> StudioHeader("Настройки","Персонализация и безопасность")
                         }
@@ -514,6 +554,15 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                     StudioPage.HOME.name -> {
                         item {
                             StudioHomeProjects(!state.busy,{picker.launch(arrayOf("image/*"))},{picker.launch(arrayOf("video/*"))},{picker.launch(arrayOf("image/*","video/*"))})
+                        }
+                        item {
+                            OutlinedCard(onClick={tick();pageName=StudioPage.LAB.name},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                                Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    StudioIcon(R.drawable.studio_logo)
+                                    Column(Modifier.weight(1f)) { Text("WhatsApp Lab",style=MaterialTheme.typography.titleMedium);Text("Тесты качества и калибровка",style=MaterialTheme.typography.bodySmall) }
+                                    StudioIcon(R.drawable.studio_arrow)
+                                }
+                            }
                         }
                         if(selected.isNotEmpty()) item {
                             OutlinedButton(onClick={tick();pageName=StudioPage.EDITOR.name},modifier=Modifier.fillMaxWidth()) { Text("Вернуться к текущему проекту") }
@@ -545,10 +594,10 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                             }
                         }
                         if(selectedTypes?.any { !it }==true) item(key="photo-settings") {
-                            MediaSettingsPanel(false,settings.photo,!state.busy,inspected.firstOrNull { !it.facts.video }) { settings=settings.copy(photo=it) }
+                            MediaSettingsPanel(false,settings.photo,!state.busy,inspected.firstOrNull { !it.facts.video },photoCalibration) { settings=settings.copy(photo=it) }
                         }
                         if(selectedTypes?.any { it }==true) item(key="video-settings") {
-                            MediaSettingsPanel(true,settings.video,!state.busy,inspected.firstOrNull { it.facts.video }) { settings=settings.copy(video=it) }
+                            MediaSettingsPanel(true,settings.video,!state.busy,inspected.firstOrNull { it.facts.video },videoCalibration) { settings=settings.copy(video=it) }
                         }
                         if(!state.busy && state.status.isNotBlank()) item { Text(state.status,style=MaterialTheme.typography.titleMedium) }
                         items(state.errors) { Text(it,color=MaterialTheme.colorScheme.error) }
@@ -567,6 +616,8 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     Preview(Uri.fromFile(out.file),out.facts.video,Modifier.fillMaxWidth().height(210.dp))
                                     Text(if(out.copied) "Оригинал без перекодирования" else if(out.fallback) "Резервное кодирование" else "Обработано",style=MaterialTheme.typography.titleMedium)
                                     FactsText(out.facts,out.file.length())
+                                    out.trial?.let { Text("Lab · ${it.preset.label}",style=MaterialTheme.typography.bodySmall) }
+                                    if(out.targetExceeded) Text("Целевой размер превышен",color=MaterialTheme.colorScheme.error)
                                     var playing by remember { mutableStateOf(false) }
                                     if(out.facts.video) {
                                         OutlinedButton(onClick={playing=!playing}) { Text(if(playing) "Закрыть видео" else "Воспроизвести видео") }
@@ -585,6 +636,9 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                             }
                         }
                         item { Text("WhatsApp может дополнительно сжимать файлы. HD не гарантируется.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    StudioPage.LAB.name -> {
+                        item { WhatsAppLabPanel(lab) { calibrated -> if(calibrated.video) videoCalibration=calibrated else photoCalibration=calibrated } }
                     }
                     "HISTORY" -> {
                         item {
@@ -662,7 +716,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.3.0 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.4.0 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

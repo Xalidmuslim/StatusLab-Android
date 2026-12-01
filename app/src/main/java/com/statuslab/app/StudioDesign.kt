@@ -7,7 +7,7 @@ enum class StudioThemeMode(val label:String) {
     fun isDark(systemDark:Boolean)=when(this) { SYSTEM->systemDark; LIGHT->false; DARK->true }
     companion object { fun fromSaved(value:String?)=entries.firstOrNull { it.name==value } ?: SYSTEM }
 }
-enum class StudioPage { HOME, EDITOR, RESULT }
+enum class StudioPage { HOME, EDITOR, RESULT, LAB }
 fun canProcessSelection(busy:Boolean,count:Int,types:List<Boolean>?) =
     !busy && count>0 && types!=null && types.size==count
 fun processingActionLabel(types:List<Boolean>):String {
