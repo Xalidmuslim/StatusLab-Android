@@ -69,7 +69,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                     val request=LabRequest(UUID.randomUUID().toString(),lab.version.trim(),lab.route)
                     state.start(context,StudioRequest(listOf(original),MediaQualitySettings(),request))
                 },modifier=Modifier.fillMaxWidth()) { Text("Создать 3 тестовых варианта") }
-                Text("Профили: $STATUS_PROFILE_VERSION. Настройки экспериментальные, не спецификация WhatsApp.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Профили: фото $PHOTO_PROFILE_VERSION · видео $STATUS_PROFILE_VERSION. Настройки экспериментальные, не спецификация WhatsApp.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         state.errors.forEach { Text(it,color=MaterialTheme.colorScheme.error) }
