@@ -14,21 +14,36 @@ import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -40,6 +55,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import kotlinx.coroutines.*
 import java.io.File
 import kotlin.math.roundToInt
@@ -47,9 +63,22 @@ import kotlin.math.roundToInt
 class MainActivity: ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val preferences=getSharedPreferences("studio_appearance",MODE_PRIVATE)
         setContent {
-            val colors=if(isSystemInDarkTheme()) darkColorScheme(primary=Color(0xFFA8DFCA),surface=Color(0xFF171D1B)) else lightColorScheme(primary=Color(0xFF176B58),surface=Color(0xFFF7F8F5))
-            MaterialTheme(colorScheme=colors) { Surface(Modifier.fillMaxSize()) { StudioScreen() } }
+            var theme by remember { mutableStateOf(StudioThemeMode.fromSaved(preferences.getString("theme",null))) }
+            var haptics by remember { mutableStateOf(preferences.getBoolean("haptics",true)) }
+            val dark=theme.isDark(isSystemInDarkTheme())
+            SideEffect {
+                val bars=WindowCompat.getInsetsController(window,window.decorView)
+                bars.isAppearanceLightStatusBars=!dark
+                bars.isAppearanceLightNavigationBars=!dark
+            }
+            StudioTheme(dark,haptics) {
+                Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
+                    StudioScreen(theme,{ theme=it;preferences.edit().putString("theme",it.name).apply() },haptics,{ haptics=it;preferences.edit().putBoolean("haptics",it).apply() })
+                }
+            }
         }
     }
 }
@@ -91,8 +120,10 @@ private fun Preview(uri:Uri,video:Boolean,modifier:Modifier=Modifier) {
     val bitmap by produceState<Bitmap?>(null,uri,video) {
         value=null;value=withContext(Dispatchers.IO) { thumb(context,uri,video,640) }
     }
-    if(bitmap!=null) Image(bitmap!!.asImageBitmap(),contentDescription="Предпросмотр",contentScale=ContentScale.Fit,modifier=modifier)
-    else Box(modifier,contentAlignment=Alignment.Center) { Text("Предпросмотр") }
+    Box(modifier.clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.background),contentAlignment=Alignment.Center) {
+        if(bitmap!=null) Image(bitmap!!.asImageBitmap(),contentDescription="Предпросмотр",contentScale=ContentScale.Fit,modifier=Modifier.fillMaxSize())
+        else StudioIcon(if(video) R.drawable.studio_video else R.drawable.studio_photo,Modifier.size(34.dp),description="Предпросмотр")
+    }
 }
 @Composable
 private fun VideoPreview(uri:Uri) {
@@ -110,7 +141,7 @@ private fun ComparePreview(before:Uri,after:Uri,video:Boolean) {
     var position by remember(before,after) { mutableFloatStateOf(0.5f) }
     val (a,b)=pair
     if(a==null || b==null) { Text("Сравнение: кадр недоступен");return }
-    Canvas(Modifier.fillMaxWidth().height(250.dp)) {
+    Canvas(Modifier.fillMaxWidth().height(250.dp).clip(MaterialTheme.shapes.large)) {
         fun fitted(image:ImageBitmap):Pair<IntOffset,IntSize> {
             val scale=minOf(size.width/image.width,size.height/image.height)
             val w=(image.width*scale).roundToInt().coerceAtLeast(1);val h=(image.height*scale).roundToInt().coerceAtLeast(1)
@@ -129,11 +160,29 @@ private fun ComparePreview(before:Uri,after:Uri,video:Boolean) {
 }
 
 @Composable
+private fun Metric(label:String,value:String,modifier:Modifier=Modifier) {
+    Column(modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+        Text(value,style=MaterialTheme.typography.titleMedium)
+        Text(label,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+@Composable
 private fun FactsText(facts:MediaFacts,bytes:Long?) {
-    Text("${facts.width} × ${facts.height} · ${sizeLabel(bytes)}")
-    if(facts.video) {
-        Text("${facts.durationMs/1000} сек. · "+(if(facts.fps>0) "${facts.fps} FPS" else "FPS неизвестен")+" · "+(if(facts.bitrate>0) "%.2f Мбит/с".format(facts.bitrate/1_000_000.0) else "битрейт неизвестен"))
-        Text((facts.videoCodec ?: "Кодек неизвестен")+(if(facts.hdr) " · HDR" else ""))
+    Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.background,border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().padding(4.dp)) {
+            Row {
+                Metric("Разрешение","${facts.width} × ${facts.height}",Modifier.weight(1f))
+                Metric("Размер файла",sizeLabel(bytes),Modifier.weight(1f))
+            }
+            if(facts.video) {
+                HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                Row {
+                    Metric("Частота кадров",if(facts.fps>0) "${facts.fps} FPS" else "Неизвестна",Modifier.weight(1f))
+                    Metric("Битрейт",if(facts.bitrate>0) "%.2f Мбит/с".format(facts.bitrate/1_000_000.0) else "Неизвестен",Modifier.weight(1f))
+                }
+                Text("${facts.durationMs/1000} сек. · "+(facts.videoCodec ?: "Кодек неизвестен")+(if(facts.hdr) " · HDR" else ""),Modifier.padding(10.dp),style=MaterialTheme.typography.bodySmall)
+            } else Text(facts.mime.substringAfter('/').uppercase(),Modifier.padding(horizontal=10.dp,vertical=4.dp),style=MaterialTheme.typography.bodySmall)
+        }
     }
 }
 @Composable
@@ -147,7 +196,7 @@ private fun ExportActions(file:File) {
             saving=false;Toast.makeText(context,if(result.isSuccess) "Файл сохранён" else "Не удалось сохранить",Toast.LENGTH_SHORT).show()
         }
     }
-    Button(onClick={shareFile(context,file,"com.whatsapp")},modifier=Modifier.fillMaxWidth()) { Text("WhatsApp") }
+    Button(onClick={shareFile(context,file,"com.whatsapp")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=MaterialTheme.shapes.large) { Text("Отправить в WhatsApp") }
     OutlinedButton(onClick={shareFile(context,file,"com.whatsapp.w4b")},modifier=Modifier.fillMaxWidth()) { Text("WhatsApp Business") }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick={shareFile(context,file)},modifier=Modifier.weight(1f)) { Text("Поделиться") }
@@ -162,62 +211,216 @@ private fun ExportActions(file:File) {
 }
 @Composable
 private fun Option(label:String,description:String,checked:Boolean,enabled:Boolean,onChange:(Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f)) { Text(label);Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
-        Switch(checked,onChange,enabled=enabled)
+    val tick=studioTick()
+    Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f)) { Text(label,style=MaterialTheme.typography.titleSmall);Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+        Switch(checked,{ tick();onChange(it) },enabled=enabled)
     }
 }
 
 @Composable
-private fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:Boolean,input:StudioInput?,onChange:(QualityOptions)->Unit) {
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:Boolean,input:StudioInput?,onChange:(QualityOptions)->Unit) {
+    val tick=studioTick()
+    var advanced by rememberSaveable(isVideo) { mutableStateOf(false) }
+    val colors=MaterialTheme.colorScheme
+    Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            StudioIcon(if(isVideo) R.drawable.studio_video else R.drawable.studio_photo)
             Text(if(isVideo) "Настройки видео" else "Настройки фото",style=MaterialTheme.typography.headlineSmall)
-            input?.let {
-                Preview(it.uri,isVideo,Modifier.fillMaxWidth().height(180.dp))
-                FactsText(it.facts,it.bytes)
-                val p=planQuality(it.facts,MediaQualitySettings(photo=options,video=options).forMedia(isVideo))
-                Text("План: ${p.dimensions.width} × ${p.dimensions.height} · ${p.scene.label}")
-                Text(if(p.copyOriginal) "Без локального перекодирования" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else "JPEG ${p.jpeg}%")
-                if(isVideo && p.toneMap) Text("HDR → SDR")
-            }
-            Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.titleMedium)
-            val modes=listOf<Profile?>(null)+Profile.entries
-            modes.forEach { mode ->
-                OutlinedCard(onClick={onChange(options.copy(profile=mode))},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                        RadioButton(options.profile==mode,onClick=null)
-                        Column {
-                            Text(mode?.let { when(it) { Profile.COMPACT->"Компактный";Profile.BALANCED->"Баланс";Profile.DETAIL->"Детализация" } } ?: "Smart Quality")
-                            Text(profileDescription(mode,isVideo),style=MaterialTheme.typography.bodySmall)
+        }
+        input?.let {
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
+                Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Preview(it.uri,isVideo,Modifier.fillMaxWidth().height(190.dp))
+                    FactsText(it.facts,it.bytes)
+                    val p=planQuality(it.facts,MediaQualitySettings(photo=options,video=options).forMedia(isVideo))
+                    Surface(color=colors.primaryContainer,shape=MaterialTheme.shapes.medium) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                            Text("План обработки",style=MaterialTheme.typography.titleMedium,color=colors.onPrimaryContainer)
+                            Text("${p.dimensions.width} × ${p.dimensions.height} · ${p.scene.label}",color=colors.onPrimaryContainer)
+                            Text(if(p.copyOriginal) "Без локального перекодирования" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else "JPEG ${p.jpeg}%",style=MaterialTheme.typography.bodySmall,color=colors.onPrimaryContainer)
+                            if(isVideo && p.toneMap) Text("HDR → SDR",color=colors.onPrimaryContainer)
                         }
                     }
                 }
             }
-            Text("Содержание")
-            val scenes=Scene.entries.filter { isVideo || it!=Scene.MOTION }
-            scenes.chunked(2).forEach { pair -> Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                pair.forEach { scene -> FilterChip(selected=options.scene==scene,onClick={onChange(options.copy(scene=scene))},label={Text(scene.label)},enabled=enabled) }
-            } }
-            Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
-            Option("Формат 9:16","Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
-            if(!isVideo) Option("Мягкая резкость фото","Локальный фильтр, не нейросеть.",options.enhance,enabled) { onChange(options.copy(enhance=it)) }
-            Option(if(isVideo) "Снижение шума видео" else "Снижение шума фото","Необязательный фильтр; может смягчить детали.",options.denoise,enabled) { onChange(options.copy(denoise=it)) }
-            if(isVideo) {
-                Text("Нарезка видео")
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf(0,30,60).forEach { n ->
-                    FilterChip(selected=options.segmentSeconds==n,onClick={onChange(options.copy(segmentSeconds=n))},label={Text(if(n==0) "Нет" else "$n сек.")},enabled=enabled)
-                } }
-                Text("FPS сохраняется по возможности · H.264 / AAC при кодировании",style=MaterialTheme.typography.bodySmall)
+        }
+        Text("Профиль качества",style=MaterialTheme.typography.titleLarge)
+        Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+        val modes=listOf<Profile?>(null)+Profile.entries
+        modes.forEach { mode ->
+            val selected=options.profile==mode
+            Surface(shape=MaterialTheme.shapes.medium,color=if(selected) colors.primaryContainer else colors.surface,border=BorderStroke(1.dp,if(selected) colors.primary else colors.outlineVariant)) {
+                Row(Modifier.fillMaxWidth().selectable(selected=selected,enabled=enabled,role=Role.RadioButton,onClick={tick();onChange(options.copy(profile=mode))}).padding(14.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(mode?.let { when(it) { Profile.COMPACT->"Компактный";Profile.BALANCED->"Баланс";Profile.DETAIL->"Детализация" } } ?: "Smart Quality",style=MaterialTheme.typography.titleMedium)
+                        Text(profileDescription(mode,isVideo),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    }
+                    RadioButton(selected,onClick=null,enabled=enabled)
+                }
+            }
+        }
+        Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                Option("Формат 9:16","Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
+                HorizontalDivider(color=colors.outlineVariant)
+                Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+            }
+        }
+        OutlinedCard(onClick={tick();advanced=!advanced},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=colors.surface)) {
+            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Расширенные настройки",style=MaterialTheme.typography.titleMedium)
+                    Text(if(isVideo) "Сцена · шумоподавление · нарезка" else "Сцена · резкость · шумоподавление",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                }
+                StudioIcon(if(advanced) R.drawable.studio_expand else R.drawable.studio_arrow,description=if(advanced) "Свернуть" else "Развернуть")
+            }
+        }
+        AnimatedVisibility(visible=advanced) {
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
+                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    Text("Содержание",style=MaterialTheme.typography.titleMedium)
+                    Scene.entries.filter { isVideo || it!=Scene.MOTION }.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { scene -> FilterChip(selected=options.scene==scene,onClick={tick();onChange(options.copy(scene=scene))},label={Text(scene.label)},enabled=enabled) }
+                        }
+                    }
+                    if(!isVideo) Option("Мягкая резкость фото","Локальный фильтр, не нейросеть.",options.enhance,enabled) { onChange(options.copy(enhance=it)) }
+                    Option(if(isVideo) "Снижение шума видео" else "Снижение шума фото","Необязательный фильтр; может смягчить детали.",options.denoise,enabled) { onChange(options.copy(denoise=it)) }
+                    if(isVideo) {
+                        Text("Нарезка видео",style=MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf(0,30,60).forEach { n ->
+                            FilterChip(selected=options.segmentSeconds==n,onClick={tick();onChange(options.copy(segmentSeconds=n))},label={Text(if(n==0) "Нет" else "$n сек.")},enabled=enabled)
+                        } }
+                        Text("FPS сохраняется по возможности · H.264 / AAC при кодировании",style=MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun StudioScreen() {
+private fun StudioHeader(title:String,subtitle:String,back:(()->Unit)?=null) {
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+        if(back!=null) IconButton(onClick=back) { StudioIcon(R.drawable.studio_back,description="Назад") }
+        else Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.primary,modifier=Modifier.size(46.dp)) {
+            Box(contentAlignment=Alignment.Center) { StudioIcon(R.drawable.studio_logo,Modifier.size(28.dp),MaterialTheme.colorScheme.onPrimary) }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title,style=MaterialTheme.typography.headlineMedium)
+            Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+@Composable
+private fun StudioHero() {
+    val p=LocalStudioPalette.current
+    Surface(color=Color(p.hero),shape=MaterialTheme.shapes.extraLarge) {
+        Row(Modifier.fillMaxWidth().padding(20.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text("SMART QUALITY",fontSize=11.sp,fontWeight=FontWeight.SemiBold,letterSpacing=1.5.sp,color=Color(p.heroMuted))
+                Text("Качество\nв деталях.",style=MaterialTheme.typography.headlineLarge,color=Color(p.heroInk))
+                Text("Фото и видео для статусов",style=MaterialTheme.typography.bodyMedium,color=Color(p.heroMuted))
+            }
+            Box(Modifier.size(78.dp),contentAlignment=Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val stroke=androidx.compose.ui.graphics.drawscope.Stroke(width=1.dp.toPx())
+                    drawCircle(Color(p.heroMuted).copy(alpha=.25f),radius=size.minDimension*.48f,style=stroke)
+                    drawCircle(Color(p.heroMuted).copy(alpha=.42f),radius=size.minDimension*.35f,style=stroke)
+                    drawCircle(Color(p.heroMuted).copy(alpha=.55f),radius=size.minDimension*.22f,style=stroke)
+                }
+                StudioIcon(R.drawable.studio_logo,Modifier.size(36.dp),Color(p.heroInk))
+            }
+        }
+    }
+}
+@Composable
+private fun ProjectTile(title:String,description:String,icon:Int,enabled:Boolean,modifier:Modifier=Modifier,onClick:()->Unit) {
+    val tick=studioTick()
+    OutlinedCard(onClick={tick();onClick()},enabled=enabled,modifier=modifier,shape=MaterialTheme.shapes.large,
+        colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.fillMaxWidth().heightIn(min=124.dp).padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.primaryContainer,modifier=Modifier.size(40.dp)) {
+                Box(contentAlignment=Alignment.Center) { StudioIcon(icon) }
+            }
+            Text(title,style=MaterialTheme.typography.titleLarge)
+            Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+@Composable
+internal fun StudioHomeProjects(enabled:Boolean,onPhoto:()->Unit,onVideo:()->Unit,onBatch:()->Unit) {
+    val tick=studioTick()
+    Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        StudioHero()
+        Text("Новый проект",style=MaterialTheme.typography.titleLarge)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            ProjectTile("Фото","JPEG · Детализация",R.drawable.studio_photo,enabled,Modifier.weight(1f),onPhoto)
+            ProjectTile("Видео","FPS · Битрейт",R.drawable.studio_video,enabled,Modifier.weight(1f),onVideo)
+        }
+        OutlinedCard(onClick={tick();onBatch()},enabled=enabled,modifier=Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+            Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                StudioIcon(R.drawable.studio_stack)
+                Column(Modifier.weight(1f)) { Text("Пакетная обработка",style=MaterialTheme.typography.titleMedium);Text("До 20 медиафайлов",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                StudioIcon(R.drawable.studio_arrow)
+            }
+        }
+    }
+}
+@Composable
+private fun FloatingStudioNav(tab:Int,onTab:(Int)->Unit) {
+    val tick=studioTick();val colors=MaterialTheme.colorScheme
+    Surface(shape=MaterialTheme.shapes.extraLarge,color=colors.surface,border=BorderStroke(1.dp,colors.outlineVariant),shadowElevation=4.dp) {
+        Row(Modifier.fillMaxWidth().padding(6.dp).selectableGroup(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            val labels=listOf("Главная","История","Настройки")
+            val icons=listOf(R.drawable.studio_home,R.drawable.studio_history,R.drawable.studio_settings)
+            labels.forEachIndexed { index,label ->
+                val selected=tab==index
+                val tint=if(selected) colors.primary else colors.onSurfaceVariant
+                Column(Modifier.weight(1f).clip(MaterialTheme.shapes.large).background(if(selected) colors.primaryContainer else Color.Transparent)
+                    .selectable(selected=selected,role=Role.Tab,onClick={tick();onTab(index)}).heightIn(min=58.dp).padding(horizontal=3.dp,vertical=7.dp),
+                    horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
+                    StudioIcon(icons[index],Modifier.size(22.dp),tint)
+                    Text(label,style=MaterialTheme.typography.labelSmall,color=tint)
+                }
+            }
+        }
+    }
+}
+@Composable
+private fun ProcessingCard(state:StudioState,onCancel:()->Unit) {
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("Обработка",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+                if(state.progress>=0) Text("${state.progress}%",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.titleMedium)
+            }
+            Text(state.status,style=MaterialTheme.typography.bodySmall)
+            if(state.progress>=0) {
+                val pct by animateFloatAsState(targetValue=(state.progress/100f).coerceIn(0f,1f),animationSpec=tween(220),label="progress")
+                LinearProgressIndicator(progress={pct},modifier=Modifier.fillMaxWidth())
+            } else LinearProgressIndicator(Modifier.fillMaxWidth())
+            OutlinedButton(onClick=onCancel) { Text("Отменить обработку") }
+        }
+    }
+}
+
+@Composable
+fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit,haptics:Boolean,onHapticsChange:(Boolean)->Unit) {
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var pageName by rememberSaveable { mutableStateOf(StudioPage.HOME.name) }
+    val page=StudioPage.valueOf(pageName)
+    val tick=studioTick()
+    var previousBusy by remember { mutableStateOf(false) }
+    val homeScroll=rememberLazyListState()
+    val editorScroll=rememberLazyListState()
+    val resultScroll=rememberLazyListState()
+    val historyScroll=rememberLazyListState()
+    val settingsScroll=rememberLazyListState()
     var selected by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var settings by remember { mutableStateOf(MediaQualitySettings()) }
     var inspected by remember { mutableStateOf<List<StudioInput>>(emptyList()) }
@@ -232,8 +435,8 @@ fun StudioScreen() {
         if(!state.busy && uris.isNotEmpty()) {
             val next=uris.distinct().take(20)
             next.forEach { runCatching { context.contentResolver.takePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            selected.filter { it !in next }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            selectedTypes=null;inspected=emptyList();selected=next;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
+            selected.filter { uri -> uri !in next && state.outputs.none { it.original==uri } }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            selectedTypes=null;inspected=emptyList();selected=next;pageName=StudioPage.EDITOR.name;tab=0;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
         }
     }
     val publishedPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { published=it }
@@ -262,58 +465,106 @@ fun StudioScreen() {
     LaunchedEffect(tab,state.busy,state.outputs.size) {
         if(tab==1 && !state.busy) history=withContext(Dispatchers.IO) { historyFiles(context) }
     }
-    Scaffold(bottomBar={
-        NavigationBar {
-            listOf("Главная","История","Настройки").forEachIndexed { i,title ->
-                NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("◉","◷","⚙")[i])},label={Text(title)})
-            }
-        }
-    }) { padding ->
-        key(tab) {
-            LazyColumn(Modifier.fillMaxSize().padding(padding).safeDrawingPadding(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                item { Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                Text("StatusLab",style=MaterialTheme.typography.headlineLarge)
-                Text(listOf("Smart Studio · локальная обработка","История обработки","Настройки и конфиденциальность")[tab],color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(state.busy) {
-                    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Text(state.status)
-                        if(state.progress>=0) { LinearProgressIndicator(progress={state.progress/100f},modifier=Modifier.fillMaxWidth());Text("${state.progress}%") }
-                        else LinearProgressIndicator(Modifier.fillMaxWidth())
-                        OutlinedButton(onClick={state.cancel(context)}) { Text("Отменить обработку") }
-                    } }
+    LaunchedEffect(state.busy,state.outputs.size) {
+        pageName=afterProcessing(StudioPage.valueOf(pageName),previousBusy,state.busy,state.outputs.size).name
+        previousBusy=state.busy
+    }
+    LaunchedEffect(page,selected.size,state.outputs.size) {
+        if(page==StudioPage.EDITOR && selected.isEmpty()) pageName=StudioPage.HOME.name
+        if(page==StudioPage.RESULT && state.outputs.isEmpty() && !state.busy) pageName=StudioPage.HOME.name
+    }
+    fun goBack() {
+        tick()
+        if(tab!=0) tab=0
+        else pageName=(if(page==StudioPage.RESULT && selected.isNotEmpty()) StudioPage.EDITOR else StudioPage.HOME).name
+    }
+    BackHandler(enabled=tab!=0 || page!=StudioPage.HOME) { goBack() }
+    val route=if(tab==0) page.name else if(tab==1) "HISTORY" else "SETTINGS"
+    Scaffold(containerColor=MaterialTheme.colorScheme.background,
+        contentWindowInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal),
+        bottomBar={
+            Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).navigationBarsPadding().padding(horizontal=18.dp,vertical=8.dp),
+                verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                AnimatedVisibility(tab==0 && page==StudioPage.EDITOR && selected.isNotEmpty()) {
+                    Button(enabled=canProcessSelection(state.busy,selected.size,selectedTypes),
+                        onClick={tick();state.start(context,StudioRequest(selected.toList(),settings))},
+                        modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=MaterialTheme.shapes.large) {
+                        Text(if(state.busy) "Обработка…" else processingActionLabel(selectedTypes ?: emptyList()))
+                    }
                 }
-                } }
-                when(tab) {
-                    0 -> {
-                        item { Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            Button(enabled=!state.busy,onClick={picker.launch(arrayOf("image/*"))},modifier=Modifier.weight(1f)) { Text("Выбрать фото") }
-                            Button(enabled=!state.busy,onClick={picker.launch(arrayOf("video/*"))},modifier=Modifier.weight(1f)) { Text("Выбрать видео") }
+                FloatingStudioNav(tab) { index -> tab=index }
+            }
+        }) { padding ->
+        Crossfade(targetState=route,animationSpec=tween(180),modifier=Modifier.fillMaxSize().padding(padding),label="studio-route") { visible ->
+            val scroll=when(visible) { StudioPage.HOME.name->homeScroll;StudioPage.EDITOR.name->editorScroll;StudioPage.RESULT.name->resultScroll;"HISTORY"->historyScroll;else->settingsScroll }
+            LazyColumn(state=scroll,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=16.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+                item {
+                    Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                        when(visible) {
+                            StudioPage.HOME.name -> StudioHeader("StatusLab","SMART STUDIO")
+                            StudioPage.EDITOR.name -> StudioHeader(if(selectedTypes?.all { !it }==true) "Фото" else if(selectedTypes?.all { it }==true) "Видео" else "Новый проект","${selected.size} файлов · Настройки обработки",::goBack)
+                            StudioPage.RESULT.name -> StudioHeader("Результат","${state.outputs.size} готовых файлов",::goBack)
+                            "HISTORY" -> StudioHeader("История","Последние обработанные файлы")
+                            else -> StudioHeader("Настройки","Персонализация и безопасность")
                         }
-                        OutlinedButton(enabled=!state.busy,onClick={picker.launch(arrayOf("image/*","video/*"))},modifier=Modifier.fillMaxWidth()) { Text("Выбрать смешанный пакет · до 20") }
-                        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
-                        AnimatedVisibility(visible=selected.isNotEmpty()) {
-                            Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                                val types=selectedTypes
-                                Text("Выбрано: ${selected.size}",style=MaterialTheme.typography.titleMedium)
-                                if(types==null) {
-                                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                                    Text("Определяем типы файлов…")
-                                } else {
-                                    val photos=types.count { !it };val videos=types.count { it }
-                                    Text("Фото: $photos · Видео: $videos")
-                                    if(photos>0) MediaSettingsPanel(false,settings.photo,!state.busy,inspected.firstOrNull { !it.facts.video }) { settings=settings.copy(photo=it) }
-                                    if(videos>0) MediaSettingsPanel(true,settings.video,!state.busy,inspected.firstOrNull { it.facts.video }) { settings=settings.copy(video=it) }
-                                    Button(enabled=!state.busy && types.size==selected.size && selected.isNotEmpty(),onClick={state.start(context,StudioRequest(selected.toList(),settings))},modifier=Modifier.fillMaxWidth()) { Text(if(videos==0) "Обработать фото · $photos" else if(photos==0) "Обработать видео · $videos" else "Обработать все · ${selected.size}") }
+                        if(state.busy) ProcessingCard(state) { state.cancel(context) }
+                    }
+                }
+                when(visible) {
+                    StudioPage.HOME.name -> {
+                        item {
+                            StudioHomeProjects(!state.busy,{picker.launch(arrayOf("image/*"))},{picker.launch(arrayOf("video/*"))},{picker.launch(arrayOf("image/*","video/*"))})
+                        }
+                        if(selected.isNotEmpty()) item {
+                            OutlinedButton(onClick={tick();pageName=StudioPage.EDITOR.name},modifier=Modifier.fillMaxWidth()) { Text("Вернуться к текущему проекту") }
+                        }
+                        if(state.outputs.isNotEmpty()) item {
+                            OutlinedCard(onClick={tick();pageName=StudioPage.RESULT.name},modifier=Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    StudioIcon(R.drawable.studio_check)
+                                    Column(Modifier.weight(1f)) { Text("Последний результат",style=MaterialTheme.typography.titleMedium);Text("${state.outputs.size} файлов",style=MaterialTheme.typography.bodySmall) }
+                                    StudioIcon(R.drawable.studio_arrow)
                                 }
                             }
                         }
-                        if(!state.busy && state.status.isNotBlank()) Text(state.status,style=MaterialTheme.typography.titleMedium)
-                        state.errors.forEach { Text(it,color=MaterialTheme.colorScheme.error) }
-                        } }
+                        item {
+                            Row(Modifier.padding(vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                                StudioIcon(R.drawable.studio_shield)
+                                Column { Text("Конфиденциальность",style=MaterialTheme.typography.titleMedium);Text("Локальная обработка. Без загрузки в облако.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                            }
+                        }
+                    }
+                    StudioPage.EDITOR.name -> {
+                        item {
+                            Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                val types=selectedTypes
+                                if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
+                                if(types==null) { LinearProgressIndicator(Modifier.fillMaxWidth());Text("Определяем типы файлов…") }
+                                else Text("Фото: ${types.count { !it }} · Видео: ${types.count { it }}",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                OutlinedButton(enabled=!state.busy,onClick={tick();pageName=StudioPage.HOME.name},modifier=Modifier.fillMaxWidth()) { Text("Изменить выбор файлов") }
+                            }
+                        }
+                        if(selectedTypes?.any { !it }==true) item(key="photo-settings") {
+                            MediaSettingsPanel(false,settings.photo,!state.busy,inspected.firstOrNull { !it.facts.video }) { settings=settings.copy(photo=it) }
+                        }
+                        if(selectedTypes?.any { it }==true) item(key="video-settings") {
+                            MediaSettingsPanel(true,settings.video,!state.busy,inspected.firstOrNull { it.facts.video }) { settings=settings.copy(video=it) }
+                        }
+                        if(!state.busy && state.status.isNotBlank()) item { Text(state.status,style=MaterialTheme.typography.titleMedium) }
+                        items(state.errors) { Text(it,color=MaterialTheme.colorScheme.error) }
+                        if(state.outputs.isNotEmpty()) item { OutlinedButton(onClick={pageName=StudioPage.RESULT.name},modifier=Modifier.fillMaxWidth()) { Text("Открыть результаты") } }
+                    }
+                    StudioPage.RESULT.name -> {
+                        if(!state.busy && state.status.isNotBlank()) item { Text(state.status,style=MaterialTheme.typography.titleMedium) }
+                        items(state.errors) { Text(it,color=MaterialTheme.colorScheme.error) }
                         items(state.outputs,key={it.file.name}) { out ->
-                                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    Preview(Uri.fromFile(out.file),out.facts.video,Modifier.fillMaxWidth().height(190.dp))
+                            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                                        StudioIcon(if(out.facts.video) R.drawable.studio_video else R.drawable.studio_photo)
+                                        Text(if(out.facts.video) "Видео" else "Фото",style=MaterialTheme.typography.titleLarge)
+                                    }
+                                    Preview(Uri.fromFile(out.file),out.facts.video,Modifier.fillMaxWidth().height(210.dp))
                                     Text(if(out.copied) "Оригинал без перекодирования" else if(out.fallback) "Резервное кодирование" else "Обработано",style=MaterialTheme.typography.titleMedium)
                                     FactsText(out.facts,out.file.length())
                                     var playing by remember { mutableStateOf(false) }
@@ -321,41 +572,99 @@ fun StudioScreen() {
                                         OutlinedButton(onClick={playing=!playing}) { Text(if(playing) "Закрыть видео" else "Воспроизвести видео") }
                                         if(playing) VideoPreview(Uri.fromFile(out.file))
                                     }
-                                    OutlinedButton(onClick={compareOutput=if(compareOutput==out) null else out;published=null}) { Text("Сравнить до / после") }
-                                    if(compareOutput==out) {
-                                        ComparePreview(out.original,Uri.fromFile(out.file),out.facts.video)
-                                        OutlinedButton(onClick={publishedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))}) { Text("Импортировать полученный статус") }
-                                        published?.let { uri -> Text("Локальный экспорт / полученный файл");ComparePreview(Uri.fromFile(out.file),uri,out.facts.video) }
+                                    OutlinedButton(onClick={tick();compareOutput=if(compareOutput==out) null else out;published=null},modifier=Modifier.fillMaxWidth()) { Text("Сравнить до / после") }
+                                    AnimatedVisibility(compareOutput==out) {
+                                        Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                            ComparePreview(out.original,Uri.fromFile(out.file),out.facts.video)
+                                            OutlinedButton(onClick={publishedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))}) { Text("Импортировать полученный статус") }
+                                            published?.let { uri -> Text("Локальный экспорт / полученный файл");ComparePreview(Uri.fromFile(out.file),uri,out.facts.video) }
+                                        }
                                     }
                                     ExportActions(out.file)
-                                } }
+                                }
+                            }
                         }
+                        item { Text("WhatsApp может дополнительно сжимать файлы. HD не гарантируется.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
-                    1 -> {
-                        item { Column { Text("Временная история · 7 дней");if(history.isEmpty()) Text("История пока пуста") } }
+                    "HISTORY" -> {
+                        item {
+                            Text("Временная история · 7 дней",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if(history.isEmpty()) item {
+                            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    StudioIcon(R.drawable.studio_history,Modifier.size(40.dp))
+                                    Text("История пока пуста",style=MaterialTheme.typography.titleMedium)
+                                    Text("Здесь появятся обработанные файлы",style=MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                         items(history,key={it.name}) { file ->
-                            OutlinedCard(onClick={historySelected=if(historySelected==file) null else file},modifier=Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(12.dp)) {
-                                    Text(if(file.extension=="mp4") "Видео · ${sizeLabel(file.length())}" else "Фото · ${sizeLabel(file.length())}")
-                                    Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())),style=MaterialTheme.typography.bodySmall)
-                                    if(historySelected==file) { Preview(Uri.fromFile(file),file.extension=="mp4",Modifier.fillMaxWidth().height(160.dp));ExportActions(file) }
+                            OutlinedCard(onClick={tick();historySelected=if(historySelected==file) null else file},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)) {
+                                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                                        StudioIcon(if(file.extension=="mp4") R.drawable.studio_video else R.drawable.studio_photo,Modifier.size(28.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(if(file.extension=="mp4") "Видео · ${sizeLabel(file.length())}" else "Фото · ${sizeLabel(file.length())}",style=MaterialTheme.typography.titleMedium)
+                                            Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(file.lastModified())),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        StudioIcon(if(historySelected==file) R.drawable.studio_expand else R.drawable.studio_arrow)
+                                    }
+                                    AnimatedVisibility(historySelected==file) {
+                                        Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                            Preview(Uri.fromFile(file),file.extension=="mp4",Modifier.fillMaxWidth().height(160.dp))
+                                            ExportActions(file)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                    2 -> {
-                        item { Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                        Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
-                        Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.")
-                        if(Build.VERSION.SDK_INT>=33) OutlinedButton(onClick={notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}) { Text("Разрешить уведомления") }
-                        Text("Обработка продолжается в foreground service. При принудительной остановке или завершении процесса очередь не восстанавливается.")
-                        var confirm by remember { mutableStateOf(false) }
-                        OutlinedButton(enabled=!state.busy,onClick={confirm=true}) { Text("Очистить временную историю") }
-                        if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Удалить временные файлы?")},text={Text("Копии, сохранённые в галерею, останутся.")},confirmButton={TextButton(onClick={
-                            confirm=false;scope.launch { withContext(Dispatchers.IO) { historyFiles(context).forEach { it.delete() } };history=emptyList();StudioState.outputs=emptyList();compareOutput=null }
-                        }) { Text("Удалить") }},dismissButton={TextButton(onClick={confirm=false}) { Text("Отмена") }})
-                        Text("StatusLab 0.2.1 · тестовая версия",style=MaterialTheme.typography.bodySmall)
-                        } }
+                    else -> {
+                        item {
+                            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                    Text("Оформление",style=MaterialTheme.typography.titleLarge)
+                                    StudioThemeMode.entries.forEach { mode ->
+                                        Row(Modifier.fillMaxWidth().selectable(selected=themeMode==mode,role=Role.RadioButton,onClick={tick();onThemeChange(mode)}).heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
+                                            Text(mode.label,modifier=Modifier.weight(1f));RadioButton(themeMode==mode,onClick=null)
+                                        }
+                                    }
+                                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                                    Option("Тактильная отдача","Лёгкий отклик при выборе настроек.",haptics,true,onHapticsChange)
+                                }
+                            }
+                        }
+                        item {
+                            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    Text("Обработка и уведомления",style=MaterialTheme.typography.titleLarge)
+                                    Text("Обработка продолжается в foreground service. При принудительной остановке или завершении процесса очередь не восстанавливается.",style=MaterialTheme.typography.bodySmall)
+                                    if(Build.VERSION.SDK_INT>=33) OutlinedButton(onClick={notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}) { Text("Разрешить уведомления") }
+                                }
+                            }
+                        }
+                        item {
+                            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                                    Text("Временные файлы",style=MaterialTheme.typography.titleLarge)
+                                    Text("История хранится в кэше до 7 дней. Android может очистить её раньше.",style=MaterialTheme.typography.bodySmall)
+                                    var confirm by remember { mutableStateOf(false) }
+                                    OutlinedButton(enabled=!state.busy,onClick={confirm=true}) { Text("Очистить временную историю") }
+                                    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Удалить временные файлы?")},text={Text("Копии, сохранённые в галерею, останутся.")},confirmButton={TextButton(onClick={
+                                        confirm=false;scope.launch { withContext(Dispatchers.IO) { historyFiles(context).forEach { it.delete() } };history=emptyList();StudioState.outputs=emptyList();compareOutput=null }
+                                    }) { Text("Удалить") }},dismissButton={TextButton(onClick={confirm=false}) { Text("Отмена") }})
+                                }
+                            }
+                        }
+                        item {
+                            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                                Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
+                                Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
+                                Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.3.0 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                 }
             }
