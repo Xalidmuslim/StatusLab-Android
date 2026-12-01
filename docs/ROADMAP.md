@@ -1,0 +1,26 @@
+# StatusLab staged engineering roadmap
+
+Keep native Kotlin/Compose, offline processing, original media, existing themes, gestures and tests. Do not merge a failing milestone to main. Do not claim quality or frame-rate gains before measuring them.
+
+## 0.4.6 — release stabilization
+- Reproduce API 34 AVC/AAC split failure. Logs show two finished 1-second muxes followed by an audio-only stalled attempt. Use the actual video-track timeline rather than the container duration; retain real short visual tails. The API 34 integration test must produce exactly two clips with actual 20–32fps AVC/AAC and no fallback. API 36 must remain green.
+- Reject unresolved release dependencies and absent artifacts in the runtime inventory. Run a synthetic positive/negative Gradle inventory test. Audit the same release assembly in the static security job. Keep patched Guava 33.8.0-android; add only the official Maven Central alternate endpoint scoped to com.google.guava if primary cannot resolve. Review MobSF and CodeQL reports; job completion alone is not zero findings.
+- Acceptance: debug, unit, lint, API 34/36, dependency graph, OSV, Gitleaks, CodeQL, release static scan. Physical device/signing remain independent gates.
+
+## 0.5.0 — Smart Quality Engine 2.0
+- Protect text/graphics, color and detail with optional edge-aware luma sharpening (no halos), avoid unnecessary transcoding, estimate scene complexity at several scales, choose bitrate by content without exceeding budget. Preserve disabled-filter pixel behavior and explicit manual presets. Add synthetic edge/noise/color tests, photo fixtures and codec integration. Version experimental profiles separately; do not silently reuse old calibration.
+- No claims about WhatsApp server compression without matched upload/received measurements.
+
+## 0.6.0 — WhatsApp Lab 2.0
+- Unprocessed original as control, same route/version/device pair; compare only matching geometry/time. Store repeated trials, luma/edge/color loss, artifact indicators and measured sample cadence, confidence and limitations. Preserve current SSIM/PSNR and invalidate old calibration only on a profile change. Do not select a winner if control is missing or it is not better than control. Real two-device publication is required; offline metrics alone are insufficient.
+
+## 0.7.0 — editor and project history
+- Manual crop/fit, selectable 9:16 background, reusable presets, synchronized video comparison with shared playback position and cancellation, local detail-loss visualization, durable projects with original URI grants and finalized export metadata. Verify migration from 0.4.x, process death, deletion and storage cleanup.
+
+## 0.8.0 — measured performance
+- Profile cold/warm start, frame timing, decoded memory, codec throughput, temperature and battery on Xiaomi 13 Ultra / Android 16 and lower-end hardware. Test 20-file queues, large/rotated images, variable-rate/HDR video. Request high refresh where supported; report actual frame timing separately. No promise of 120 FPS.
+
+## 0.9.0 / 1.0.0 — release acceptance
+- Audit source and signed APK, enforce persistent signing, backups and no secrets in source. Complete physical-device matrix and actual WhatsApp A/B trials. No production release before all gates and findings reviewed. Do not add accounts, ads or cloud uploads.
+
+Status: roadmap accepted; stages 0.5–1.0 not implemented by this stabilization commit.

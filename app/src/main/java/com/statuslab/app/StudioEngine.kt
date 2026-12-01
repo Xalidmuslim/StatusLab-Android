@@ -127,12 +127,13 @@ fun inspectStudio(context: Context, uri: Uri, mimeOverride: String? = null, anal
         val w=meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
         val h=meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
         val rotation=meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-        val duration=meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        val containerDuration=meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         val bitrate=meta(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull() ?: 0L
-        require(w>=2 && h>=2 && duration>0) { "Не удалось прочитать видео" }
+        require(w>=2 && h>=2 && containerDuration>0) { "Не удалось прочитать видео" }
         val tracks=trackInfo(context,uri)
         val v=tracks.firstOrNull { it.mimeOrNull()?.startsWith("video/")==true } ?: error("Видеодорожка отсутствует")
         val audio=tracks.firstOrNull { it.mimeOrNull()?.startsWith("audio/")==true }
+        val duration=videoTimelineDurationMs(containerDuration,runCatching { v.getLong(MediaFormat.KEY_DURATION) }.getOrNull())
         val fps=v.intOrNull(MediaFormat.KEY_FRAME_RATE) ?: 0
         val transfer=v.intOrNull(MediaFormat.KEY_COLOR_TRANSFER)
         val hdr=transfer==MediaFormat.COLOR_TRANSFER_ST2084 || transfer==MediaFormat.COLOR_TRANSFER_HLG ||
