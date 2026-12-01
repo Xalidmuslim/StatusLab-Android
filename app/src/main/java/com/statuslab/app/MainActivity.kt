@@ -169,12 +169,59 @@ private fun Option(label:String,description:String,checked:Boolean,enabled:Boole
 }
 
 @Composable
+private fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:Boolean,input:StudioInput?,onChange:(QualityOptions)->Unit) {
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(if(isVideo) "Настройки видео" else "Настройки фото",style=MaterialTheme.typography.headlineSmall)
+            input?.let {
+                Preview(it.uri,isVideo,Modifier.fillMaxWidth().height(180.dp))
+                FactsText(it.facts,it.bytes)
+                val p=planQuality(it.facts,MediaQualitySettings(photo=options,video=options).forMedia(isVideo))
+                Text("План: ${p.dimensions.width} × ${p.dimensions.height} · ${p.scene.label}")
+                Text(if(p.copyOriginal) "Без локального перекодирования" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else "JPEG ${p.jpeg}%")
+                if(isVideo && p.toneMap) Text("HDR → SDR")
+            }
+            Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.titleMedium)
+            val modes=listOf<Profile?>(null)+Profile.entries
+            modes.forEach { mode ->
+                OutlinedCard(onClick={onChange(options.copy(profile=mode))},enabled=enabled,modifier=Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
+                        RadioButton(options.profile==mode,onClick=null)
+                        Column {
+                            Text(mode?.let { when(it) { Profile.COMPACT->"Компактный";Profile.BALANCED->"Баланс";Profile.DETAIL->"Детализация" } } ?: "Smart Quality")
+                            Text(profileDescription(mode,isVideo),style=MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            Text("Содержание")
+            val scenes=Scene.entries.filter { isVideo || it!=Scene.MOTION }
+            scenes.chunked(2).forEach { pair -> Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                pair.forEach { scene -> FilterChip(selected=options.scene==scene,onClick={onChange(options.copy(scene=scene))},label={Text(scene.label)},enabled=enabled) }
+            } }
+            Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+            Option("Формат 9:16","Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
+            if(!isVideo) Option("Мягкая резкость фото","Локальный фильтр, не нейросеть.",options.enhance,enabled) { onChange(options.copy(enhance=it)) }
+            Option(if(isVideo) "Снижение шума видео" else "Снижение шума фото","Необязательный фильтр; может смягчить детали.",options.denoise,enabled) { onChange(options.copy(denoise=it)) }
+            if(isVideo) {
+                Text("Нарезка видео")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf(0,30,60).forEach { n ->
+                    FilterChip(selected=options.segmentSeconds==n,onClick={onChange(options.copy(segmentSeconds=n))},label={Text(if(n==0) "Нет" else "$n сек.")},enabled=enabled)
+                } }
+                Text("FPS сохраняется по возможности · H.264 / AAC при кодировании",style=MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
 fun StudioScreen() {
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<List<Uri>>(emptyList()) }
-    var options by remember { mutableStateOf(QualityOptions()) }
-    var inspected by remember { mutableStateOf<StudioInput?>(null) }
+    var settings by remember { mutableStateOf(MediaQualitySettings()) }
+    var inspected by remember { mutableStateOf<List<StudioInput>>(emptyList()) }
+    var selectedTypes by remember { mutableStateOf<List<Boolean>?>(null) }
     var error by remember { mutableStateOf("") }
     var history by remember { mutableStateOf<List<File>>(emptyList()) }
     var historySelected by remember { mutableStateOf<File?>(null) }
@@ -186,17 +233,30 @@ fun StudioScreen() {
             val next=uris.distinct().take(20)
             next.forEach { runCatching { context.contentResolver.takePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             selected.filter { it !in next }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            selected=next;inspected=null;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
+            selectedTypes=null;inspected=emptyList();selected=next;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
         }
     }
     val publishedPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { published=it }
     val notificationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(selected) {
-        inspected=null
-        selected.firstOrNull()?.let { uri ->
-            try { inspected=withContext(Dispatchers.IO) { inspectStudio(context,uri) } }
-            catch(e:CancellationException) { throw e }
-            catch(e:Exception) { error=e.localizedMessage ?: "Не удалось прочитать первый файл" }
+        inspected=emptyList();selectedTypes=null
+        if(selected.isNotEmpty()) {
+            val groups=withContext(Dispatchers.IO) {
+                selected.map { uri -> uri to runCatching { context.contentResolver.getType(uri) }.getOrNull() }
+            }
+            selectedTypes=groups.mapNotNull { (_,mime) -> when {
+                mime?.startsWith("video/")==true -> true
+                mime?.startsWith("image/")==true -> false
+                else -> null
+            } }
+            if(selectedTypes?.size!=selected.size) error="Некоторые файлы имеют неизвестный тип. Выберите их заново."
+            val previews=listOf(false,true).mapNotNull { video ->
+                val uri=groups.firstOrNull { (_,mime) -> mime?.startsWith(if(video) "video/" else "image/")==true }?.first ?: return@mapNotNull null
+                try { withContext(Dispatchers.IO) { inspectStudio(context,uri) } }
+                catch(e:CancellationException) { throw e }
+                catch(e:Exception) { null }
+            }
+            inspected=previews
         }
     }
     LaunchedEffect(tab,state.busy,state.outputs.size) {
@@ -226,44 +286,26 @@ fun StudioScreen() {
                 when(tab) {
                     0 -> {
                         item { Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                        Button(enabled=!state.busy,onClick={picker.launch(arrayOf("image/*","video/*"))},modifier=Modifier.fillMaxWidth()) { Text("Выбрать фото и видео · до 20") }
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Button(enabled=!state.busy,onClick={picker.launch(arrayOf("image/*"))},modifier=Modifier.weight(1f)) { Text("Выбрать фото") }
+                            Button(enabled=!state.busy,onClick={picker.launch(arrayOf("video/*"))},modifier=Modifier.weight(1f)) { Text("Выбрать видео") }
+                        }
+                        OutlinedButton(enabled=!state.busy,onClick={picker.launch(arrayOf("image/*","video/*"))},modifier=Modifier.fillMaxWidth()) { Text("Выбрать смешанный пакет · до 20") }
                         if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
                         AnimatedVisibility(visible=selected.isNotEmpty()) {
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                                val types=selectedTypes
                                 Text("Выбрано: ${selected.size}",style=MaterialTheme.typography.titleMedium)
-                                inspected?.let { input ->
-                                    Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                                        Preview(input.uri,input.facts.video,Modifier.fillMaxWidth().height(180.dp))
-                                        FactsText(input.facts,input.bytes)
-                                        val p=planQuality(input.facts,options)
-                                        Text("План: ${p.dimensions.width} × ${p.dimensions.height} · ${p.scene.label}")
-                                        Text(if(p.copyOriginal) "Без локального перекодирования" else if(input.facts.video) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else "JPEG ${p.jpeg}%")
-                                        if(p.toneMap) Text("HDR → SDR")
-                                    } }
+                                if(types==null) {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    Text("Определяем типы файлов…")
+                                } else {
+                                    val photos=types.count { !it };val videos=types.count { it }
+                                    Text("Фото: $photos · Видео: $videos")
+                                    if(photos>0) MediaSettingsPanel(false,settings.photo,!state.busy,inspected.firstOrNull { !it.facts.video }) { settings=settings.copy(photo=it) }
+                                    if(videos>0) MediaSettingsPanel(true,settings.video,!state.busy,inspected.firstOrNull { it.facts.video }) { settings=settings.copy(video=it) }
+                                    Button(enabled=!state.busy && types.size==selected.size && selected.isNotEmpty(),onClick={state.start(context,StudioRequest(selected.toList(),settings))},modifier=Modifier.fillMaxWidth()) { Text(if(videos==0) "Обработать фото · $photos" else if(photos==0) "Обработать видео · $videos" else "Обработать все · ${selected.size}") }
                                 }
-                                Text("Качество",style=MaterialTheme.typography.titleLarge)
-                                val modes=listOf<Profile?>(null)+Profile.entries
-                                modes.forEach { mode ->
-                                    OutlinedCard(onClick={options=options.copy(profile=mode)},enabled=!state.busy,modifier=Modifier.fillMaxWidth()) {
-                                        Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                            RadioButton(options.profile==mode,onClick=null)
-                                            Column { Text(mode?.let { when(it) { Profile.COMPACT->"Компактный";Profile.BALANCED->"Баланс";Profile.DETAIL->"Детализация" } } ?: "Smart Quality · авто");Text(mode?.title ?: "Адаптация под кадры и параметры файла",style=MaterialTheme.typography.bodySmall) }
-                                        }
-                                    }
-                                }
-                                Text("Содержание")
-                                Scene.entries.chunked(2).forEach { pair -> Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    pair.forEach { scene -> FilterChip(selected=options.scene==scene,onClick={options=options.copy(scene=scene)},label={Text(scene.label)},enabled=!state.busy) }
-                                } }
-                                Option("Без повторного кодирования","Для совместимых оригиналов; сохраняет исходные метаданные.",options.copyCompatible,!state.busy) { options=options.copy(copyCompatible=it) }
-                                Option("Формат 9:16","Вписать без растягивания, с полями.",options.portrait,!state.busy) { options=options.copy(portrait=it) }
-                                Option("Мягкая резкость фото","Локальный фильтр, не нейросеть.",options.enhance,!state.busy) { options=options.copy(enhance=it) }
-                                Option("Снижение шума","Необязательный фильтр фото и видео; может смягчить детали.",options.denoise,!state.busy) { options=options.copy(denoise=it) }
-                                Text("Нарезка видео")
-                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf(0,30,60).forEach { n ->
-                                    FilterChip(selected=options.segmentSeconds==n,onClick={options=options.copy(segmentSeconds=n)},label={Text(if(n==0) "Нет" else "$n сек.")},enabled=!state.busy)
-                                } }
-                                Button(enabled=!state.busy && selected.isNotEmpty(),onClick={state.start(context,StudioRequest(selected.toList(),options))},modifier=Modifier.fillMaxWidth()) { Text("Обработать ${selected.size} файлов") }
                             }
                         }
                         if(!state.busy && state.status.isNotBlank()) Text(state.status,style=MaterialTheme.typography.titleMedium)
@@ -312,7 +354,7 @@ fun StudioScreen() {
                         if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Удалить временные файлы?")},text={Text("Копии, сохранённые в галерею, останутся.")},confirmButton={TextButton(onClick={
                             confirm=false;scope.launch { withContext(Dispatchers.IO) { historyFiles(context).forEach { it.delete() } };history=emptyList();StudioState.outputs=emptyList();compareOutput=null }
                         }) { Text("Удалить") }},dismissButton={TextButton(onClick={confirm=false}) { Text("Отмена") }})
-                        Text("StatusLab 0.2.0 · тестовая версия",style=MaterialTheme.typography.bodySmall)
+                        Text("StatusLab 0.2.1 · тестовая версия",style=MaterialTheme.typography.bodySmall)
                         } }
                     }
                 }

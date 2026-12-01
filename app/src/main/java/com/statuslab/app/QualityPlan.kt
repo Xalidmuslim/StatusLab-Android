@@ -17,6 +17,15 @@ data class QualityOptions(
     val enhance: Boolean = false, val denoise: Boolean = false,
     val copyCompatible: Boolean = true
 )
+data class MediaQualitySettings(val photo: QualityOptions = QualityOptions(), val video: QualityOptions = QualityOptions()) {
+    fun forMedia(isVideo: Boolean): QualityOptions = if(isVideo) video.copy(enhance=false)
+        else photo.copy(segmentSeconds=0,scene=if(photo.scene==Scene.MOTION) Scene.AUTO else photo.scene)
+}
+fun profileDescription(profile: Profile?, isVideo: Boolean): String =
+    if(profile==null) {
+        if(isVideo) "Авто · разрешение и битрейт" else "Авто · разрешение и JPEG"
+    } else if(isVideo) profile.title else "До ${profile.maxEdge} px · JPEG ${profile.jpeg}%"
+
 data class Segment(val startMs: Long, val endMs: Long)
 data class QualityPlan(
     val dimensions: Dimensions, val bitrate: Int, val jpeg: Int,

@@ -33,7 +33,7 @@ data class StudioOutput(
     val file: File,val mime: String,val facts: MediaFacts,
     val copied: Boolean,val fallback: Boolean,val original: Uri
 )
-data class StudioRequest(val files: List<Uri>,val options: QualityOptions)
+data class StudioRequest(val files: List<Uri>,val settings: MediaQualitySettings)
 
 private fun mimeOfFile(file: File) = if(file.extension.equals("mp4",true)) "video/mp4" else "image/jpeg"
 fun studioExports(context: Context): File = File(context.cacheDir,"exports").apply { check(isDirectory || mkdirs()) }
@@ -225,8 +225,9 @@ class StudioEngine(private val context: Context) {
             try {
                 status("Файл ${index+1} из ${request.files.size} · анализ",-1)
                 val input=withContext(Dispatchers.IO) { inspectStudio(context,uri) }
-                val plan=planQuality(input.facts,request.options)
-                val segments=if(input.facts.video) splitSegments(input.facts.durationMs,request.options.segmentSeconds) else listOf(Segment(0,0))
+                val options=request.settings.forMedia(input.facts.video)
+                val plan=planQuality(input.facts,options)
+                val segments=if(input.facts.video) splitSegments(input.facts.durationMs,options.segmentSeconds) else listOf(Segment(0,0))
                 check(totalParts+segments.size<=500) { "Лимит очереди: 500 выходных файлов" }
                 totalParts+=segments.size
                 segments.forEachIndexed { part,segment ->
@@ -240,14 +241,14 @@ class StudioEngine(private val context: Context) {
                         val label="Файл ${index+1}/${request.files.size} · часть ${part+1}/${segments.size}"
                         status(label,-1)
                         if(plan.copyOriginal) { copyStream(context,input.uri,file);copied=true }
-                        else if(!input.facts.video) photo(input,request.options,plan,file)
+                        else if(!input.facts.video) photo(input,options,plan,file)
                         else {
-                            try { video(input,request.options,plan,segment,file) { status(label,it) } }
+                            try { video(input,options,plan,segment,file) { status(label,it) } }
                             catch(e:CancellationException) { throw e }
                             catch(e:ExportException) {
                                 file.delete();fallback=true
                                 val safe=fallbackPlan(plan)
-                                video(input,request.options.copy(denoise=false),safe,segment,file) { status("$label · резервный режим",it) }
+                                video(input,options.copy(denoise=false),safe,segment,file) { status("$label · резервный режим",it) }
                             }
                         }
                         val facts=withContext(Dispatchers.IO) {
