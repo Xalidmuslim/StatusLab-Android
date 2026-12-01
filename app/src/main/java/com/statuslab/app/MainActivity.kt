@@ -97,7 +97,7 @@ class MainActivity: ComponentActivity() {
     }
 }
 private fun sizeLabel(bytes:Long?)=bytes?.let { "%.2f МБ".format(it/1_000_000.0) } ?: "Размер неизвестен"
-private fun fileMime(file:File)=if(file.extension=="mp4") "video/mp4" else "image/jpeg"
+private fun fileMime(file:File)=exportMime(file.extension)
 private fun shareFile(context:Context,file:File,target:String?=null) {
     try {
         require(file.isFile)
@@ -361,12 +361,12 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                             Text("План обработки",style=MaterialTheme.typography.titleMedium,color=colors.onPrimaryContainer)
                             Text("${p.dimensions.width} × ${p.dimensions.height} · ${p.scene.label}",color=colors.onPrimaryContainer)
-                            Text(if(p.copyOriginal) "Без локального перекодирования" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else "JPEG ${p.jpeg}%",style=MaterialTheme.typography.bodySmall,color=colors.onPrimaryContainer)
+                            Text(if(p.copyOriginal) "Без локального перекодирования" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else if(p.png) "PNG · без потерь при записи" else "JPEG ${p.jpeg}%",style=MaterialTheme.typography.bodySmall,color=colors.onPrimaryContainer)
                             if(isVideo && p.toneMap) Text("HDR → SDR",color=colors.onPrimaryContainer)
                             if(p.frameCap>0) Text("До ${p.frameCap} FPS · ключевые кадры ${p.keyframeSeconds.toInt()} сек.",style=MaterialTheme.typography.bodySmall)
                             if(p.videoTargetBytes>0) Text("Цель до ${p.videoTargetBytes/1_000_000} МБ на фрагмент · не гарантия",style=MaterialTheme.typography.bodySmall)
                             if(p.jpegTargetBytes>0) Text("Цель ${sizeLabel(p.jpegTargetBytes)} · качество не ниже ${p.minJpeg}%",style=MaterialTheme.typography.bodySmall)
-                            if(!isVideo && options.statusPreset!=null && !p.copyOriginal && p.jpegTargetBytes==0L) Text("Приоритет качества · без снижения JPEG ради размера",style=MaterialTheme.typography.bodySmall)
+                            if(!isVideo && options.statusPreset!=null && !p.copyOriginal && !p.png && p.jpegTargetBytes==0L) Text("Приоритет качества · без снижения JPEG ради размера",style=MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -376,7 +376,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
         Option("WhatsApp Adaptive","Экспериментальные · ${profileVersionFor(isVideo)}. Выключите для классических профилей.",options.statusPreset!=null,enabled) { onChange(selectStatusPreset(options,if(it) StatusPreset.AUTO else null,isVideo)) }
         if(options.statusPreset!=null) {
-            val presets=StatusPreset.entries.filter { isVideo || it!=StatusPreset.SMOOTH }
+            val presets=availableStatusPresets(isVideo)
             presets.forEach { preset ->
                 val selected=options.statusPreset==preset
                 Surface(shape=MaterialTheme.shapes.medium,color=if(selected) colors.primaryContainer else colors.surface,border=BorderStroke(1.dp,if(selected) colors.primary else colors.outlineVariant)) {
@@ -388,17 +388,28 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                                 StatusPreset.COMPAT->"До 720p · 30 FPS · AAC 96"
                                 StatusPreset.DETAIL->"До 1080p · 30 FPS · AAC 128"
                                 StatusPreset.SMOOTH->"До 1080p · до 60 FPS · AAC 128"
-                            } else when(preset) { StatusPreset.COMPAT->"До 1600 px · JPEG 94–96%";StatusPreset.AUTO->"До 1920 px · JPEG 96–98%";else->"До 2560 px · JPEG 98–100%" },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                                StatusPreset.ORIGINAL->"MP4 · побайтовая копия, без нарезки"
+                                StatusPreset.ULTRA->"До 1080p · до 8 Мбит/с · VBR"
+                                StatusPreset.MAX->"До 4K · до 24 Мбит/с · до 60 FPS"
+                                StatusPreset.LOSSLESS->"Только для фото"
+                            } else when(preset) { StatusPreset.COMPAT->"До 1600 px · JPEG 94–96%";StatusPreset.AUTO->"До 1920 px · JPEG 96–98%";StatusPreset.ORIGINAL->"JPEG / PNG · побайтовая копия";StatusPreset.MAX->"До 3840 px · JPEG 100%";StatusPreset.LOSSLESS->"До 3840 px · PNG, без потерь при записи";else->"До 2560 px · JPEG 98–100%" },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                         }
                         RadioButton(selected,onClick=null,enabled=enabled)
                     }
                 }
             }
-            if(isVideo) {
+            if(isVideo && hasVideoSizeTarget(options.statusPreset)) {
                 Text("Целевой размер: ${options.targetMb} МБ на фрагмент",style=MaterialTheme.typography.titleMedium)
-                Slider(value=options.targetMb.toFloat(),onValueChange={onChange(options.copy(targetMb=it.roundToInt()))},valueRange=5f..30f,steps=24,enabled=enabled)
+                Slider(value=options.targetMb.toFloat(),onValueChange={onChange(options.copy(targetMb=it.roundToInt()))},valueRange=5f..60f,steps=54,enabled=enabled)
                 Text("При низком бюджете разрешение снижается. Размер проверяется после экспорта.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
+            if(options.statusPreset==StatusPreset.ORIGINAL) {
+                Text("Копируется исходный JPEG, PNG или MP4 без изменений с проверкой SHA-256. Сохраняются метаданные, включая возможный GPS. WhatsApp всё равно может перекодировать файл.",style=MaterialTheme.typography.bodySmall)
+            }
+            if(options.statusPreset==StatusPreset.MAX || options.statusPreset==StatusPreset.ULTRA)
+                Text("Экспериментальный режим: без ограничения размера; на некоторых устройствах кодировщик может перейти в резервный режим.",style=MaterialTheme.typography.bodySmall)
+            if(options.statusPreset==StatusPreset.LOSSLESS)
+                Text("PNG без потерь при записи декодированного SDR-кадра. Возможны масштабирование, преобразование цвета и удаление прозрачности. Не гарантирует PNG в статусе.",style=MaterialTheme.typography.bodySmall)
             if(calibration!=null) {
                 OutlinedButton(enabled=enabled,onClick={tick();onChange(QualityOptions(statusPreset=calibration.preset,targetMb=15,copyCompatible=false))},modifier=Modifier.fillMaxWidth()) { Text("Применить калиброванный профиль") }
                 Text("WhatsApp ${calibration.whatsappVersion} · ${calibration.route} · ${calibration.preset.label}. Проверьте актуальность версии.",style=MaterialTheme.typography.bodySmall)
@@ -419,13 +430,14 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
             }
         }
         }
+        if(options.statusPreset==StatusPreset.ORIGINAL) return@Column
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Option("Формат 9:16",if(!isVideo && options.statusPreset!=null) "720×1280 / 1080×1920 / 1440×2560 по профилю; без растягивания." else "Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
                 if(!isVideo && options.portrait) PhotoEditorPanel(input,options,enabled,onChange)
                 HorizontalDivider(color=colors.outlineVariant)
                 if(!isVideo && options.statusPreset!=null) {
-                    if(options.statusPreset!=StatusPreset.COMPAT && options.photoJpeg==null && options.photoMaxEdge==null) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные, включая возможный GPS, сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                    if(options.statusPreset!=StatusPreset.COMPAT && options.statusPreset!=StatusPreset.LOSSLESS && options.photoJpeg==null && options.photoMaxEdge==null) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные, включая возможный GPS, сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                     else Text(if(options.photoJpeg!=null || options.photoMaxEdge!=null) "Ручные параметры требуют перекодирования." else "Совместимость уменьшает размер фотографии. Для мелкого текста выбирайте Детализацию.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 } else if(options.statusPreset==null) Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                 else Text("Adaptive использует перекодирование. Для копирования совместимых оригиналов отключите Adaptive.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
@@ -452,14 +464,14 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                     if(!isVideo && options.statusPreset!=null) {
                         Option("Ручное разрешение","Длинная сторона, без увеличения исходника.",options.photoMaxEdge!=null,enabled) { onChange(options.copy(photoMaxEdge=if(it) 1920 else null,copyCompatible=false)) }
                         if(options.photoMaxEdge!=null) {
-                            listOf(1280,1600,1920,2560).chunked(2).forEach { edges ->
+                            listOf(1280,1600,1920,2560,3840).chunked(2).forEach { edges ->
                                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                     edges.forEach { edge -> FilterChip(selected=options.photoMaxEdge==edge,enabled=enabled,onClick={onChange(options.copy(photoMaxEdge=edge,copyCompatible=false))},label={Text("$edge px")}) }
                                 }
                             }
                         }
-                        Option("Ручное качество JPEG","Фиксированное качество, без снижения ради размера.",options.photoJpeg!=null,enabled) { onChange(options.copy(photoJpeg=if(it) 98 else null,copyCompatible=false)) }
-                        options.photoJpeg?.let { q ->
+                        if(options.statusPreset!=StatusPreset.LOSSLESS) Option("Ручное качество JPEG","Фиксированное качество, без снижения ради размера.",options.photoJpeg!=null,enabled) { onChange(options.copy(photoJpeg=if(it) 98 else null,copyCompatible=false)) }
+                        options.photoJpeg?.takeIf { options.statusPreset!=StatusPreset.LOSSLESS }?.let { q ->
                             Text("JPEG $q%",style=MaterialTheme.typography.titleMedium)
                             Slider(value=q.toFloat(),onValueChange={onChange(options.copy(photoJpeg=it.roundToInt(),copyCompatible=false))},valueRange=80f..100f,steps=19,enabled=enabled)
                         }
@@ -468,9 +480,9 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                     Option(if(isVideo) "Снижение шума видео" else "Снижение шума фото","Необязательный фильтр; может смягчить детали.",options.denoise,enabled) { onChange(options.copy(denoise=it)) }
                     if(isVideo) {
                         Text("Нарезка видео",style=MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf(0,30,60).forEach { n ->
+                        listOf(0,30,60,90).chunked(2).forEach { durations -> Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { durations.forEach { n ->
                             FilterChip(selected=options.segmentSeconds==n,onClick={tick();onChange(options.copy(segmentSeconds=n))},label={Text(if(n==0) "Нет" else "$n сек.")},enabled=enabled)
-                        } }
+                        } } }
                         Text(if(options.statusPreset==null) "FPS сохраняется по возможности · H.264 / AAC при кодировании" else "Adaptive: до 30/60 FPS без генерации кадров · H.264 / AAC",style=MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -919,7 +931,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.7.1-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.8.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

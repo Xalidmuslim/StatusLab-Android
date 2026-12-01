@@ -14,11 +14,12 @@ data class LabMeasurement(
     val sourceBytes:Long?,
     val exportedBytes:Long,
     val sampleCount:Int,
-    val detailColor:DetailColorMetrics
+    val detailColor:DetailColorMetrics,
+    val sourceIdentical:Boolean=false,val exportIdentical:Boolean=false
 )
 data class ControlMeasurement(
     val session:String,val metrics:LumaMetrics,val detailColor:DetailColorMetrics,
-    val receivedFacts:MediaFacts,val receivedBytes:Long,val sampleCount:Int
+    val receivedFacts:MediaFacts,val receivedBytes:Long,val sampleCount:Int,val byteIdentical:Boolean=false
 )
 private fun sampledRgb(bitmap:Bitmap,width:Int,height:Int):IntArray {
     val scaled=Bitmap.createScaledBitmap(bitmap,width,height,true)
@@ -64,7 +65,9 @@ suspend fun measureTrial(context:Context,output:StudioOutput,received:Uri):LabMe
         exportedScores+=compareLuma(frameLuma(encoded),afterLuma,dims.width,dims.height)
     }
     val m=aggregateLumaMetrics(receivedScores)
-    LabMeasurement(TrialScore(tag.preset,m.ssim,m.psnr,receivedSize),aggregateLumaMetrics(exportedScores),result.facts,source.bytes,output.file.length(),times.size,aggregateDetailColor(detailScores))
+    val receivedHash=mediaSha256(context,received)
+    LabMeasurement(TrialScore(tag.preset,m.ssim,m.psnr,receivedSize),aggregateLumaMetrics(exportedScores),result.facts,source.bytes,output.file.length(),times.size,aggregateDetailColor(detailScores),
+        mediaSha256(context,output.original)==receivedHash,mediaSha256(context,exportedUri)==receivedHash)
 }
 
 suspend fun measureControl(context:Context,output:StudioOutput,received:Uri):ControlMeasurement=withContext(Dispatchers.IO) {
@@ -84,7 +87,7 @@ suspend fun measureControl(context:Context,output:StudioOutput,received:Uri):Con
         luma+=compareLuma(frameLuma(a),frameLuma(b),dims.width,dims.height)
         detail+=compareDetailColor(a,b,dims.width,dims.height)
     }
-    ControlMeasurement(tag.session,aggregateLumaMetrics(luma),aggregateDetailColor(detail),result.facts,bytes,times.size)
+    ControlMeasurement(tag.session,aggregateLumaMetrics(luma),aggregateDetailColor(detail),result.facts,bytes,times.size,mediaSha256(context,output.original)==mediaSha256(context,received))
 }
 
 data class CalibratedProfile(val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String,val score:Double,val savedAt:Long,val video:Boolean,val controlSsim:Double?=null)
@@ -96,7 +99,7 @@ class LabStore(context:Context) {
         val profile=CalibratedProfile(StatusPreset.valueOf(j.getString("preset")),j.getString("whatsapp"),j.getString("route"),j.getString("profile"),j.getDouble("ssim"),j.getLong("date"),video,j.optDouble("controlSsim",Double.NaN).takeIf { it.isFinite() })
         profile.takeIf { it.profileVersion==profileVersionFor(video) && it.score.isFinite() && it.score in -1.0..1.0 &&
             it.controlSsim?.let { baseline -> baseline in -1.0..1.0 && it.score-baseline>CONTROL_SSIM_MARGIN }==true &&
-            (video || it.preset!=StatusPreset.SMOOTH) }
+            it.preset in availableStatusPresets(video) && it.preset!=StatusPreset.ORIGINAL }
     }.getOrNull()
     fun save(video:Boolean,tag:TrialTag,score:TrialScore,control:ControlMeasurement):CalibratedProfile {
         require(tag.preset==score.preset && tag.profileVersion==profileVersionFor(video) && tag.session==control.session)

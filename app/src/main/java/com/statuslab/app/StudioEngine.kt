@@ -42,10 +42,10 @@ data class StudioOutput(
     val warnings:List<String> = emptyList()
 )
 data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION)
-data class LabRequest(val session:String,val whatsappVersion:String,val route:String)
+data class LabRequest(val session:String,val whatsappVersion:String,val route:String,val expanded:Boolean=false)
 data class StudioRequest(val files: List<Uri>,val settings: MediaQualitySettings,val lab:LabRequest?=null)
 
-private fun mimeOfFile(file: File) = if(file.extension.equals("mp4",true)) "video/mp4" else "image/jpeg"
+private fun mimeOfFile(file: File) = exportMime(file.extension)
 fun studioExports(context: Context): File = File(context.filesDir,"exports").apply { check(isDirectory || mkdirs()) }
 internal fun exportDirectories(context:Context)=listOf(studioExports(context),File(context.cacheDir,"exports"))
 
@@ -198,7 +198,12 @@ internal class ForceAudioEncode:BaseAudioProcessor() {
 }
 @androidx.annotation.OptIn(UnstableApi::class)
 class StudioEngine(private val context: Context) {
-    private suspend fun photo(input: StudioInput, options: QualityOptions, plan: QualityPlan, file: File):Int = withContext(Dispatchers.IO) {
+    private suspend fun photo(input: StudioInput, options: QualityOptions, plan: QualityPlan, file: File):Int? = withContext(Dispatchers.IO) {
+        if(maxOf(plan.dimensions.width,plan.dimensions.height)>2560) {
+            val manager=context.getSystemService(android.app.ActivityManager::class.java)
+            val bytes=plan.dimensions.width.toLong()*plan.dimensions.height*8
+            check(!manager.isLowRamDevice && bytes<manager.memoryClass*1024L*1024L/2) { "Недостаточно памяти для Max/PNG: выберите меньшее разрешение или Оригинал" }
+        }
         val source=ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,input.uri)) { decoder,info,_ ->
             val fill=options.portrait && options.photoFill
             val wanted=if(fill) maxOf(plan.dimensions.width.toDouble()/info.size.width,plan.dimensions.height.toDouble()/info.size.height)
@@ -218,6 +223,11 @@ class StudioEngine(private val context: Context) {
                 drawPhotoCanvas(canvas,source,w,h,options)
                 source.recycle()
                 improvePhoto(out,options.denoise,options.enhance,smart=options.statusPreset!=null)
+                if(plan.png) {
+                    currentCoroutineContext().ensureActive()
+                    file.outputStream().use { check(out.compress(Bitmap.CompressFormat.PNG,100,it)) }
+                    return@withContext null
+                }
                 var quality=plan.jpeg
                 do {
                     currentCoroutineContext().ensureActive()
@@ -276,8 +286,8 @@ class StudioEngine(private val context: Context) {
         require(request.lab==null || request.files.size==1)
         val labInput=if(request.lab!=null) withContext(Dispatchers.IO) { inspectStudio(context,request.files.single()) } else null
         val jobs=if(request.lab!=null && labInput!=null) {
-            require(!labInput.facts.video || labInput.facts.durationMs<=60_000) { "Для лаборатории выберите видео до 60 секунд" }
-            labPresets(labInput.facts.video).map { preset -> Triple(labInput.uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route,profileVersionFor(labInput.facts.video))) }
+            require(!labInput.facts.video || labInput.facts.durationMs<=90_000) { "Для лаборатории выберите видео до 90 секунд" }
+            labPresets(labInput.facts.video,request.lab.expanded).map { preset -> Triple(labInput.uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route,profileVersionFor(labInput.facts.video))) }
         } else request.files.map { Triple(it,null,null) }
         jobs.forEachIndexed { index,job ->
             val (uri,overrideOptions,trial)=job
@@ -286,23 +296,28 @@ class StudioEngine(private val context: Context) {
                 status("Файл ${index+1} из ${jobs.size} · анализ",-1)
                 val input=labInput ?: withContext(Dispatchers.IO) { inspectStudio(context,uri) }
                 val options=overrideOptions ?: request.settings.forMedia(input.facts.video)
-                val segments=if(input.facts.video) splitSegments(input.facts.durationMs,options.segmentSeconds) else listOf(Segment(0,0))
+                val segments=if(input.facts.video) splitSegments(input.facts.durationMs,if(options.statusPreset==StatusPreset.ORIGINAL) 0 else options.segmentSeconds) else listOf(Segment(0,0))
                 check(totalParts+segments.size<=500) { "Лимит очереди: 500 выходных файлов" }
                 totalParts+=segments.size
                 segments.forEachIndexed { part,segment ->
                     currentCoroutineContext().ensureActive()
                     val plan=planQuality(input.facts,options,if(input.facts.video) segment.endMs-segment.startMs else null)
                     var actualPlan=plan
-                    val finalFile=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+(if(input.facts.video) ".mp4" else ".jpg"))
+                    val extension=exportExtension(input.facts,plan) ?: error("Оригинал: поддерживаются JPEG, PNG и MP4; для остальных форматов поделитесь исходным файлом из галереи")
+                    val finalFile=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+"."+extension)
                     val file=File(directory,"pending_"+finalFile.name)
                     val mime=mimeOfFile(finalFile)
                     var copied=false;var fallback=false;var complete=false;var jpegQuality:Int?=null
                     try {
-                        val estimate=if(plan.copyOriginal) input.bytes ?: 128_000_000 else if(input.facts.video) ((segment.endMs-segment.startMs)*(plan.bitrate.toLong()+192_000)/8000L).coerceAtLeast(8_000_000) else 32_000_000L
+                        val estimate=if(plan.copyOriginal) input.bytes ?: 128_000_000 else if(input.facts.video) ((segment.endMs-segment.startMs)*(plan.bitrate.toLong()+192_000)/8000L).coerceAtLeast(8_000_000) else if(plan.png || maxOf(plan.dimensions.width,plan.dimensions.height)>2560) 96_000_000L else 32_000_000L
                         check(StatFs(directory.path).availableBytes>estimate+64_000_000L) { "Недостаточно свободного места" }
                         val label=if(trial!=null) "Lab · ${trial.preset.label}" else "Файл ${index+1}/${jobs.size} · часть ${part+1}/${segments.size}"
                         status(label,-1)
-                        if(plan.copyOriginal) { copyStream(context,input.uri,file);copied=true }
+                        if(plan.copyOriginal) {
+                            copyStream(context,input.uri,file)
+                            if(options.statusPreset==StatusPreset.ORIGINAL) check(mediaSha256(context,input.uri)==mediaSha256(context,Uri.fromFile(file))) { "SHA-256 копии не совпадает с оригиналом" }
+                            copied=true
+                        }
                         else if(!input.facts.video) jpegQuality=photo(input,options,plan,file)
                         else {
                             try { video(input,options,plan,segment,file) { status(label,it) } }

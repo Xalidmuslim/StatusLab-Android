@@ -30,6 +30,7 @@ class AdaptivePhotoRegressionTest {
             val control=measureControl(context,outputs.first(),uri)
             assertEquals("test",control.session)
             assertEquals(1.0,control.metrics.ssim,0.00001)
+            assertTrue(control.byteIdentical)
             assertEquals(0.0,control.detailColor.chromaMae,0.00001)
             assertNull(bestAgainstControl(listOf(TrialScore(StatusPreset.COMPAT,0.98,30.0,100),TrialScore(StatusPreset.DETAIL,0.99,35.0,200)),control.metrics.ssim))
             for(out in outputs) {
@@ -39,6 +40,7 @@ class AdaptivePhotoRegressionTest {
                 val measured=measureTrial(context,out,received)
                 assertEquals(1.0,measured.exportMetrics.ssim,0.00001)
                 assertTrue(measured.exportMetrics.psnr.isInfinite())
+                assertTrue(measured.exportIdentical)
                 assertEquals(1,measured.sampleCount)
             }
         } finally { bitmap.recycle();file.delete();outputs.forEach { it.file.delete() } }

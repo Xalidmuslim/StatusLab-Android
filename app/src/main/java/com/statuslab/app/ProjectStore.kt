@@ -25,13 +25,13 @@ internal class ProjectStore(private val preferences:SharedPreferences) {
         profile=Profile.entries.firstOrNull { it.name==j.optString("profile") },
         scene=Scene.entries.firstOrNull { it.name==j.optString("scene") } ?: d.scene,
         portrait=j.optBoolean("portrait",d.portrait),
-        segmentSeconds=j.optInt("segment",d.segmentSeconds).takeIf { it in listOf(0,30,60) } ?: 0,
+        segmentSeconds=j.optInt("segment",d.segmentSeconds).takeIf { it in listOf(0,30,60,90) } ?: 0,
         enhance=j.optBoolean("enhance",d.enhance),
         denoise=j.optBoolean("denoise",d.denoise),
         copyCompatible=j.optBoolean("copy",d.copyCompatible),
         statusPreset=StatusPreset.entries.firstOrNull { it.name==j.optString("preset") },
-        targetMb=j.optInt("target",d.targetMb).coerceIn(5,30),
-        photoMaxEdge=j.optInt("photoEdge").takeIf { it in listOf(1280,1600,1920,2560) },
+        targetMb=j.optInt("target",d.targetMb).coerceIn(5,60),
+        photoMaxEdge=j.optInt("photoEdge").takeIf { it in listOf(1280,1600,1920,2560,3840) },
         photoJpeg=j.optInt("photoJpeg").takeIf { it in 80..100 },
         photoFill=j.optBoolean("photoFill",false),photoX=photoAlignment(j.optDouble("photoX",0.5).toFloat()),
         photoY=photoAlignment(j.optDouble("photoY",0.5).toFloat()),
@@ -54,14 +54,14 @@ internal class ProjectStore(private val preferences:SharedPreferences) {
     }
     fun markInterrupted(request:StudioRequest):Boolean {
         val j=encode(request.files,request.settings)
-        request.lab?.let { j.put("lab",JSONObject().put("session",it.session).put("version",it.whatsappVersion).put("route",it.route)) }
+        request.lab?.let { j.put("lab",JSONObject().put("session",it.session).put("version",it.whatsappVersion).put("route",it.route).put("expanded",it.expanded)) }
         return preferences.edit().putString("interrupted",j.toString()).commit()
     }
     fun interrupted():StudioRequest?=runCatching {
         val j=JSONObject(preferences.getString("interrupted",null) ?: return null)
         val p=decode(j)
         if(p.files.isEmpty()) return null
-        val lab=j.optJSONObject("lab")?.let { LabRequest(it.getString("session"),it.getString("version"),it.getString("route")) }
+        val lab=j.optJSONObject("lab")?.let { LabRequest(it.getString("session"),it.getString("version"),it.getString("route"),it.optBoolean("expanded",false)) }
         StudioRequest(p.files,p.settings,lab)
     }.getOrNull()
     fun clearInterrupted() { preferences.edit().remove("interrupted").commit() }

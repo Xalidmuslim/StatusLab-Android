@@ -23,7 +23,7 @@ data class QualityOptions(
     val photoBackground:PhotoBackground=PhotoBackground.WHITE,val photoColor:Int=0xffffffff.toInt()
 )
 data class MediaQualitySettings(val photo: QualityOptions = QualityOptions(), val video: QualityOptions = QualityOptions()) {
-    fun forMedia(isVideo: Boolean): QualityOptions = if(isVideo) video.copy(enhance=false)
+    fun forMedia(isVideo: Boolean): QualityOptions = if(isVideo) video.copy(enhance=false,statusPreset=if(video.statusPreset==StatusPreset.LOSSLESS) StatusPreset.DETAIL else video.statusPreset)
         else photo.copy(segmentSeconds=0,scene=if(photo.scene==Scene.MOTION) Scene.AUTO else photo.scene,statusPreset=if(photo.statusPreset==StatusPreset.SMOOTH) StatusPreset.DETAIL else photo.statusPreset)
 }
 fun profileDescription(profile: Profile?, isVideo: Boolean): String =
@@ -36,7 +36,7 @@ data class QualityPlan(
     val dimensions: Dimensions, val bitrate: Int, val jpeg: Int,
     val copyOriginal: Boolean, val scene: Scene, val toneMap: Boolean,
     val frameCap: Int = 0, val audioBitrate: Int = 0, val keyframeSeconds: Float = 0f,
-    val videoTargetBytes: Long = 0, val jpegTargetBytes: Long = 0, val minJpeg: Int = 82
+    val videoTargetBytes: Long = 0, val jpegTargetBytes: Long = 0, val minJpeg: Int = 82, val png:Boolean=false
 )
 
 fun splitSegments(durationMs: Long, seconds: Int): List<Segment> {

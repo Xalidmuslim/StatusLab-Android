@@ -19,6 +19,7 @@ internal class LabUiState {
     var original by mutableStateOf<Uri?>(null)
     var version by mutableStateOf("")
     var route by mutableStateOf("Прямой статус")
+    var expanded by mutableStateOf(false)
     var measurements by mutableStateOf<Map<String,LabMeasurement>>(emptyMap())
     var pending by mutableStateOf<StudioOutput?>(null)
     var pendingControl by mutableStateOf<StudioOutput?>(null)
@@ -75,20 +76,24 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text("Экспериментальная лаборатория",style=MaterialTheme.typography.titleLarge)
-                Text("1. Создайте три варианта и опубликуйте также исходник без обработки.\n2. Используйте один способ и одну пару устройств для всех четырёх статусов.\n3. Импортируйте полученные файлы со второго телефона без пересжатия.",style=MaterialTheme.typography.bodyMedium)
-                Text("Нужен оригинал фото или видео до 60 секунд. Не добавляйте надписи, обрезку или эффекты в WhatsApp.",style=MaterialTheme.typography.bodySmall)
+                Text("1. Создайте варианты и опубликуйте также исходник без обработки.\n2. Используйте один способ и одну пару устройств для всех статусов.\n3. Импортируйте полученные файлы со второго телефона без пересжатия.",style=MaterialTheme.typography.bodyMedium)
+                Text("Нужен оригинал фото или видео до 90 секунд. Не добавляйте надписи, обрезку или эффекты в WhatsApp.",style=MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value=lab.version,onValueChange={lab.version=it.take(40)},enabled=ready,label={Text("Версия WhatsApp")},placeholder={Text("Укажите версию из настроек")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 Text("Способ публикации",style=MaterialTheme.typography.titleMedium)
-                listOf("Прямой статус","Из чата в статус").forEach { route ->
+                listOf("Прямой статус","Из чата в статус","HD-чат → статус").forEach { route ->
                     FilterChip(selected=lab.route==route,enabled=ready,onClick={tick();lab.route=route},label={Text(route)})
+                }
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Switch(checked=lab.expanded,onCheckedChange={lab.expanded=it},enabled=ready)
+                    Text("Расширенные 5 вариантов · больше времени и памяти",modifier=Modifier.padding(start=8.dp))
                 }
                 OutlinedButton(enabled=ready,onClick={originalPicker.launch(arrayOf("image/*","video/*"))},modifier=Modifier.fillMaxWidth()) { Text(if(lab.original==null) "Выбрать оригинал" else "Оригинал выбран · заменить") }
                 Button(enabled=ready && lab.original!=null && lab.version.trim().isNotBlank(),onClick={
                     val original=lab.original ?: return@Button
                     lab.measurements=emptyMap();lab.control=null;lab.error="";lab.saved=""
-                    val request=LabRequest(UUID.randomUUID().toString(),lab.version.trim(),lab.route)
+                    val request=LabRequest(UUID.randomUUID().toString(),lab.version.trim(),lab.route,lab.expanded)
                     state.start(context,StudioRequest(listOf(original),MediaQualitySettings(),request))
-                },modifier=Modifier.fillMaxWidth()) { Text("Создать 3 тестовых варианта") }
+                },modifier=Modifier.fillMaxWidth()) { Text(if(lab.expanded) "Создать 5 тестовых вариантов" else "Создать 3 тестовых варианта") }
                 Text("Профили: фото $PHOTO_PROFILE_VERSION · видео $STATUS_PROFILE_VERSION. Настройки экспериментальные, не спецификация WhatsApp.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -121,6 +126,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                         FactsText(m.receivedFacts,m.receivedBytes)
                         Text("Контроль: SSIM ${metricNumber(m.metrics.ssim)} · PSNR ${metricNumber(m.metrics.psnr,1)} дБ")
                         DetailColorText(m.detailColor)
+                        Text(if(m.byteIdentical) "SHA-256: статус побайтово совпадает с оригиналом" else "SHA-256: файлы различаются; это не доказывает пересжатие",style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -145,6 +151,8 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                             Text("Экспорт → статус: SSIM ${metricNumber(m.exportMetrics.ssim)} · PSNR ${metricNumber(m.exportMetrics.psnr,1)} дБ")
                             Text("${mb(m.sourceBytes)} → ${mb(m.exportedBytes)} → ${mb(m.score.receivedBytes)}",style=MaterialTheme.typography.bodySmall)
                             DetailColorText(m.detailColor)
+                            Text("SHA-256 · оригинал / статус: "+if(m.sourceIdentical) "совпадают" else "различаются",style=MaterialTheme.typography.bodySmall)
+                            Text("SHA-256 · экспорт / статус: "+if(m.exportIdentical) "совпадают" else "различаются",style=MaterialTheme.typography.bodySmall)
                             control?.let { Text("Разница SSIM с контролем: ${metricNumber(m.score.ssim-it.metrics.ssim,4)}",style=MaterialTheme.typography.bodySmall) }
                             Text(if(m.sampleCount==1) "Метрики нормализованного изображения; не OCR и не оценка всех артефактов." else "Выборочные метрики по 3 кадрам, не анализ всего видео или плавности.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -170,7 +178,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
             } else Text(when {
                 control==null -> "Для выбора профиля нужен контрольный статус без обработки."
                 bestTrial(candidates)==null -> "Измерьте минимум два разных варианта без резервного кодирования и превышения цели."
-                else -> "Преимущество над необработанным контролем по SSIM не выявлено. Калибровка не сохраняется."
+                else -> "Преимущество над необработанным контролем по SSIM не выявлено. Рекомендуется оригинал для этого теста; универсальный вывод невозможен."
             },style=MaterialTheme.typography.bodySmall)
         }
         if(lab.saved.isNotBlank()) Text(lab.saved,color=MaterialTheme.colorScheme.primary)
