@@ -285,9 +285,11 @@ class StudioEngine(private val context: Context) {
                         else {
                             try { video(input,options,plan,segment,file) { status(label,it) } }
                             catch(e:CancellationException) { throw e }
-                            catch(e:ExportException) {
+                            catch(e:Exception) {
+                                if(e !is ExportException && !isRecoverableCodecError(e)) throw e
+                                ProcessingDiagnostics.record(context,"Кодировщик: резервный режим",e)
                                 file.delete();fallback=true
-                                val safe=fallbackPlan(plan)
+                                val safe=safeCodecPlan(plan)
                                 actualPlan=safe
                                 video(input,options.copy(denoise=false),safe,segment,file) { status("$label · резервный режим",it) }
                             }
@@ -301,7 +303,11 @@ class StudioEngine(private val context: Context) {
                                             if(alternative.renameTo(file)) actualPlan=next
                                         }
                                     } catch(ex:CancellationException) { throw ex }
-                                      catch(_:ExportException) { /* Сохраняем первый исправный экспорт. */ }
+                                      catch(ex:Exception) {
+                                          if(ex !is ExportException && !isRecoverableCodecError(ex)) throw ex
+                                          ProcessingDiagnostics.record(context,"Повторное кодирование",ex)
+                                          /* Сохраняем первый экспорт. */
+                                      }
                                     finally { alternative.delete() }
                                 }
                             }
@@ -315,7 +321,10 @@ class StudioEngine(private val context: Context) {
                     } finally { if(!complete) file.delete() }
                 }
             } catch(e:CancellationException) { throw e }
-              catch(e:Exception) { failure("Файл ${index+1}: ${e.localizedMessage ?: "ошибка обработки"}") }
+              catch(e:Exception) {
+                  ProcessingDiagnostics.record(context,"Обработка файла",e)
+                  failure("Файл ${index+1}: ${e.javaClass.simpleName} · ${e.localizedMessage ?: "ошибка обработки"}")
+              }
         }
     }
 }

@@ -63,6 +63,7 @@ import kotlin.math.roundToInt
 class MainActivity: ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        ProcessingDiagnostics.install(this)
         enableEdgeToEdge()
         val preferences=getSharedPreferences("studio_appearance",MODE_PRIVATE)
         setContent {
@@ -444,10 +445,10 @@ private fun ProcessingCard(state:StudioState,onCancel:()->Unit) {
 }
 
 @Composable
-fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit,haptics:Boolean,onHapticsChange:(Boolean)->Unit) {
+fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit,haptics:Boolean,onHapticsChange:(Boolean)->Unit,initialSelection:List<Uri> = emptyList()) {
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var pageName by rememberSaveable { mutableStateOf(StudioPage.HOME.name) }
+    var pageName by rememberSaveable { mutableStateOf(if(initialSelection.isEmpty()) StudioPage.HOME.name else StudioPage.EDITOR.name) }
     val page=StudioPage.valueOf(pageName)
     val tick=studioTick()
     var previousBusy by remember { mutableStateOf(false) }
@@ -456,7 +457,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
     val resultScroll=rememberLazyListState()
     val historyScroll=rememberLazyListState()
     val settingsScroll=rememberLazyListState()
-    var selected by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var selected by remember { mutableStateOf(initialSelection.distinct().take(20)) }
     var settings by remember { mutableStateOf(MediaQualitySettings(photo=QualityOptions(statusPreset=StatusPreset.AUTO),video=QualityOptions(statusPreset=StatusPreset.AUTO))) }
     val lab=remember { LabUiState() }
     var photoCalibration by remember { mutableStateOf(LabStore(context).get(false)) }
@@ -716,7 +717,16 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.4.0 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                OutlinedButton(onClick={
+                                    val diagnostic=ProcessingDiagnostics.last(context)
+                                    if(diagnostic==null) Toast.makeText(context,"Ошибок не записано",Toast.LENGTH_SHORT).show()
+                                    else {
+                                        val clipboard=context.getSystemService(android.content.ClipboardManager::class.java)
+                                        clipboard.setPrimaryClip(ClipData.newPlainText("StatusLab diagnostics",diagnostic))
+                                        Toast.makeText(context,"Диагностика скопирована",Toast.LENGTH_SHORT).show()
+                                    }
+                                },modifier=Modifier.fillMaxWidth()) { Text("Скопировать диагностику ошибки") }
+                                Text("StatusLab 0.4.1 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

@@ -28,8 +28,11 @@ object StudioState {
     fun start(context: Context, request: StudioRequest) {
         if(busy) return
         this.request=request; outputs=emptyList();errors=emptyList();busy=true;status="Подготовка";progress=-1
-        try { context.startForegroundService(Intent(context,StudioService::class.java).setAction(StudioService.START)) }
-        catch(e:Exception) { this.request=null;busy=false;errors=listOf(e.localizedMessage ?: "Не удалось запустить обработку") }
+        val error=guardForegroundStart {
+            try { context.startForegroundService(Intent(context,StudioService::class.java).setAction(StudioService.START)) }
+            catch(e:Exception) { ProcessingDiagnostics.record(context,"Запуск службы",e);throw e }
+        }
+        if(error!=null) { this.request=null;busy=false;progress=-1;status="Ошибка запуска";errors=listOf(error) }
     }
     fun cancel(context:Context) {
         if(busy) {
@@ -55,7 +58,9 @@ class StudioService: Service() {
     }
     @SuppressLint("MissingPermission")
     private fun notifyIfAllowed(n:Notification) {
-        if(Build.VERSION.SDK_INT<33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) manager.notify(ID,n)
+        try {
+            if(Build.VERSION.SDK_INT<33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) manager.notify(ID,n)
+        } catch(e:Exception) { ProcessingDiagnostics.record(this,"Уведомление",e) }
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         if(intent?.action==CANCEL) {
@@ -65,10 +70,25 @@ class StudioService: Service() {
         }
         if(worker?.isActive==true) return START_NOT_STICKY
         val request=StudioState.request
-        manager.createNotificationChannel(NotificationChannel(CHANNEL,"Обработка StatusLab",NotificationManager.IMPORTANCE_LOW))
-        val type=if(Build.VERSION.SDK_INT>=35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else if(Build.VERSION.SDK_INT>=29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-        ServiceCompat.startForeground(this,ID,notification("StatusLab","Подготовка файлов",true),type)
-        if(request==null || intent?.action!=START) { stopSelf();return START_NOT_STICKY }
+        val startupError=guardForegroundStart {
+            try {
+                manager.createNotificationChannel(NotificationChannel(CHANNEL,"Обработка StatusLab",NotificationManager.IMPORTANCE_LOW))
+                val type=if(Build.VERSION.SDK_INT>=35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else if(Build.VERSION.SDK_INT>=29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+                ServiceCompat.startForeground(this,ID,notification("StatusLab","Подготовка файлов",true),type)
+            } catch(e:Exception) {
+                ProcessingDiagnostics.record(this,"Foreground service",e);throw e
+            }
+        }
+        if(startupError!=null) {
+            StudioState.request=null;StudioState.errors=listOf(startupError)
+            StudioState.status="Ошибка запуска";StudioState.progress=-1
+            stopSelf(startId);StudioState.busy=false
+            return START_NOT_STICKY
+        }
+        if(request==null || intent?.action!=START) {
+            stopSelf(startId);return START_NOT_STICKY
+        }
+        completed=false
         StudioState.request=null
         worker=scope.launch {
             try {
@@ -77,18 +97,26 @@ class StudioService: Service() {
                     StudioState.status=message;StudioState.progress=pct
                     val now=android.os.SystemClock.elapsedRealtime()
                     if(now-lastNotificationAt>=750 || pct==100 || pct<0) {
-                        lastNotificationAt=now;notifyIfAllowed(notification("StatusLab",message,true,pct))
+                        lastNotificationAt=now
+                        runCatching { notifyIfAllowed(notification("StatusLab",message,true,pct)) }.onFailure { ProcessingDiagnostics.record(this@StudioService,"Создание уведомления",it) }
                     }
                 },{ StudioState.outputs=StudioState.outputs+it },{ StudioState.errors=StudioState.errors+it })
                 completed=true
                 StudioState.status="Готово: ${StudioState.outputs.size} файлов"
             } catch(e:CancellationException) { StudioState.status="Обработка отменена";throw e }
-              catch(e:Exception) { StudioState.errors=StudioState.errors+(e.localizedMessage ?: "Ошибка обработки");StudioState.status="Ошибка" }
-            finally {
-                StudioState.busy=false;StudioState.progress=-1
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                if(completed) notifyIfAllowed(notification("StatusLab",StudioState.status,false))
-                stopSelf()
+              catch(e:OutOfMemoryError) {
+                ProcessingDiagnostics.record(this@StudioService,"Недостаточно памяти",e)
+                StudioState.errors=StudioState.errors+"Недостаточно памяти. Попробуйте один файл или режим 720p."
+                StudioState.status="Ошибка обработки"
+            } catch(e:Exception) {
+                ProcessingDiagnostics.record(this@StudioService,"Обработка",e)
+                StudioState.errors=StudioState.errors+("${e.javaClass.simpleName}: "+(e.localizedMessage ?: "Ошибка обработки"));StudioState.status="Ошибка"
+            } finally {
+                StudioState.progress=-1
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                if(completed) runCatching { notifyIfAllowed(notification("StatusLab",StudioState.status,false)) }
+                stopSelf(startId)
+                StudioState.busy=false
             }
         }
         return START_NOT_STICKY
@@ -96,7 +124,7 @@ class StudioService: Service() {
     override fun onTimeout(startId:Int,fgsType:Int) { worker?.cancel();stopSelf() }
     override fun onDestroy() {
         scope.cancel()
-        if(StudioState.busy) { StudioState.busy=false;StudioState.progress=-1;StudioState.request=null;StudioState.status="Обработка остановлена" }
+        if(StudioState.busy && StudioState.request==null) { StudioState.busy=false;StudioState.progress=-1;StudioState.status="Обработка остановлена" }
         super.onDestroy()
     }
 }
