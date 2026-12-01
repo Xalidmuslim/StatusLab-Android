@@ -11,7 +11,8 @@ class PhotoFilterRegressionTest {
     @Test fun rowBasedFilterMatchesOriginalNeighborhoodAlgorithm() = runBlocking {
         val w=31;val h=23
         val src=IntArray(w*h) { i -> Color.rgb((i*3)%256,(i*5)%256,(i*7)%256) }
-        val bitmap=Bitmap.createBitmap(src,w,h,Bitmap.Config.ARGB_8888)
+        val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(src,0,w,0,0,w,h)
         try {
             val expected=src.copyOf()
             for(y in 1 until h-1) for(x in 1 until w-1) {

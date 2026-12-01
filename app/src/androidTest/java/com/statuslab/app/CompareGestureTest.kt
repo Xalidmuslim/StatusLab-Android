@@ -6,6 +6,9 @@ import androidx.core.content.FileProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
@@ -28,7 +31,7 @@ class CompareGestureTest {
             val uri=FileProvider.getUriForFile(context,context.packageName+".files",f)
             compose.setContent {
                 StudioTheme(false,false) {
-                    Column(Modifier.fillMaxSize()) { ComparePreview(uri,uri,false) }
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { ComparePreview(uri,uri,false) }
                 }
             }
             compose.waitUntil(15000) { compose.onAllNodesWithTag("compare-zoom-canvas").fetchSemanticsNodes().isNotEmpty() }
@@ -41,6 +44,14 @@ class CompareGestureTest {
             compose.onNodeWithTag("compare-zoom-label").assert(!hasText("Масштаб 100%"))
             compose.onNodeWithText("Сбросить").performClick()
             compose.onNodeWithTag("compare-zoom-label").assertTextEquals("Масштаб 100%")
+            compose.onNodeWithTag("compare-zoom-canvas").performScrollTo().performTouchInput {
+                swipe(start=center,end=Offset(width*0.8f,center.y),durationMillis=400)
+            }
+            val slider=compose.onNodeWithTag("compare-divider-slider").fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+            assertTrue("Divider was not dragged: ${slider.current}",slider.current>0.65f)
+            compose.onNodeWithText("На весь экран").performScrollTo().performClick()
+            compose.onNodeWithText("Закрыть").assertExists().performClick()
+            compose.onNodeWithText("На весь экран").assertExists()
         } finally { bitmap.recycle();f.delete() }
     }
 }

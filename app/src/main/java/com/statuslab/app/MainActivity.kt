@@ -344,7 +344,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         }
         Text("Профиль качества",style=MaterialTheme.typography.titleLarge)
         Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-        Option("WhatsApp Adaptive","Экспериментальные профили · ${profileVersionFor(isVideo)}",options.statusPreset!=null,enabled) { onChange(selectStatusPreset(options,if(it) StatusPreset.AUTO else null,isVideo)) }
+        Option("Профили WhatsApp Adaptive","Экспериментальные · ${profileVersionFor(isVideo)}. Выключите для классических профилей.",options.statusPreset!=null,enabled) { onChange(selectStatusPreset(options,if(it) StatusPreset.AUTO else null,isVideo)) }
         if(options.statusPreset!=null) {
             val presets=StatusPreset.entries.filter { isVideo || it!=StatusPreset.SMOOTH }
             presets.forEach { preset ->
@@ -394,7 +394,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                 Option("Формат 9:16",if(!isVideo && options.statusPreset!=null) "720×1280 / 1080×1920 / 1440×2560 по профилю; без растягивания." else "Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
                 HorizontalDivider(color=colors.outlineVariant)
                 if(!isVideo && options.statusPreset!=null) {
-                    if(options.statusPreset!=StatusPreset.COMPAT && options.photoJpeg==null && options.photoMaxEdge==null) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                    if(options.statusPreset!=StatusPreset.COMPAT && options.photoJpeg==null && options.photoMaxEdge==null) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные, включая возможный GPS, сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                     else Text(if(options.photoJpeg!=null || options.photoMaxEdge!=null) "Ручные параметры требуют перекодирования." else "Совместимость уменьшает размер фотографии. Для мелкого текста выбирайте Детализацию.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 } else if(options.statusPreset==null) Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                 else Text("Adaptive использует перекодирование. Для копирования совместимых оригиналов отключите Adaptive.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
@@ -590,7 +590,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
         if(!state.busy && uris.isNotEmpty()) {
             val next=uris.distinct().take(20)
             next.forEach { runCatching { context.contentResolver.takePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            selected.filter { uri -> uri !in next && state.outputs.none { it.original==uri } }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            selected.filter { uri -> uri !in next && state.outputs.none { it.original==uri } && interrupted?.files?.contains(uri)!=true && lab.original!=uri }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             selectedTypes=null;inspected=emptyList();selected=next;pageName=StudioPage.EDITOR.name;tab=0;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
         }
     }
