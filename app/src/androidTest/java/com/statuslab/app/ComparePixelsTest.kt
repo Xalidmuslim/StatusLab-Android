@@ -39,6 +39,7 @@ class ComparePixelsTest {
                 }
             }
             compose.waitUntil(15000) { compose.onAllNodesWithTag("compare-zoom-canvas").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Обычный предпросмотр").assertExists()
             compose.onNodeWithTag("compare-show-original").performScrollTo().performClick()
             fun assertColor(red:Boolean) {
                 val image=compose.onNodeWithTag("compare-zoom-canvas").captureToImage().toPixelMap()

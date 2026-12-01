@@ -15,6 +15,7 @@ on:
       - feature/statuslab-0.7-editor-projects
       - fix/statuslab-0.7.1-photo-comparison
       - feature/statuslab-0.8-ultra-quality
+      - feature/statuslab-0.9-professional-engine
   workflow_dispatch:
 permissions:
   contents: read
