@@ -24,7 +24,7 @@ data class QualityOptions(
 )
 data class MediaQualitySettings(val photo: QualityOptions = QualityOptions(), val video: QualityOptions = QualityOptions()) {
     fun forMedia(isVideo: Boolean): QualityOptions = if(isVideo) video.copy(enhance=false,statusPreset=if(video.statusPreset==StatusPreset.LOSSLESS) StatusPreset.DETAIL else video.statusPreset)
-        else photo.copy(segmentSeconds=0,scene=if(photo.scene==Scene.MOTION) Scene.AUTO else photo.scene,statusPreset=if(photo.statusPreset==StatusPreset.SMOOTH) StatusPreset.DETAIL else photo.statusPreset)
+        else photo.copy(segmentSeconds=0,scene=if(photo.scene==Scene.MOTION) Scene.AUTO else photo.scene,statusPreset=if(photo.statusPreset==StatusPreset.SMOOTH || photo.statusPreset==StatusPreset.SMART_COPY || photo.statusPreset==StatusPreset.ULTRA) StatusPreset.DETAIL else photo.statusPreset)
 }
 fun profileDescription(profile: Profile?, isVideo: Boolean): String =
     if(profile==null) {
@@ -36,7 +36,7 @@ data class QualityPlan(
     val dimensions: Dimensions, val bitrate: Int, val jpeg: Int,
     val copyOriginal: Boolean, val scene: Scene, val toneMap: Boolean,
     val frameCap: Int = 0, val audioBitrate: Int = 0, val keyframeSeconds: Float = 0f,
-    val videoTargetBytes: Long = 0, val jpegTargetBytes: Long = 0, val minJpeg: Int = 82, val png:Boolean=false
+    val videoTargetBytes: Long = 0, val jpegTargetBytes: Long = 0, val minJpeg: Int = 82, val png:Boolean=false,val smartCopy:Boolean=false
 )
 
 fun splitSegments(durationMs: Long, seconds: Int): List<Segment> {
@@ -80,5 +80,5 @@ fun planQuality(source: MediaFacts, options: QualityOptions, segmentDurationMs: 
 }
 fun fallbackPlan(plan: QualityPlan): QualityPlan = plan.copy(
     dimensions=fitDimensions(plan.dimensions.width,plan.dimensions.height,1280),
-    bitrate=minOf(plan.bitrate,2_000_000),copyOriginal=false
+    bitrate=minOf(plan.bitrate,2_000_000),copyOriginal=false,smartCopy=false
 )

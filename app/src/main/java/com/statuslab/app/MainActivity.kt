@@ -361,7 +361,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                             Text("План обработки",style=MaterialTheme.typography.titleMedium,color=colors.onPrimaryContainer)
                             Text("${p.dimensions.width} × ${p.dimensions.height} · ${p.scene.label}",color=colors.onPrimaryContainer)
-                            Text(if(p.copyOriginal) "Без локального перекодирования" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else if(p.png) "PNG · без потерь при записи" else "JPEG ${p.jpeg}%",style=MaterialTheme.typography.bodySmall,color=colors.onPrimaryContainer)
+                            Text(if(p.copyOriginal) "Без локального перекодирования" else if(p.smartCopy) "Smart Copy · перенос дорожек по возможности" else if(isVideo) "H.264 · %.2f Мбит/с".format(p.bitrate/1_000_000.0) else if(p.png) "PNG · без потерь при записи" else "JPEG ${p.jpeg}%",style=MaterialTheme.typography.bodySmall,color=colors.onPrimaryContainer)
                             if(isVideo && p.toneMap) Text("HDR → SDR",color=colors.onPrimaryContainer)
                             if(p.frameCap>0) Text("До ${p.frameCap} FPS · ключевые кадры ${p.keyframeSeconds.toInt()} сек.",style=MaterialTheme.typography.bodySmall)
                             if(p.videoTargetBytes>0) Text("Цель до ${p.videoTargetBytes/1_000_000} МБ на фрагмент · не гарантия",style=MaterialTheme.typography.bodySmall)
@@ -392,6 +392,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                                 StatusPreset.ULTRA->"До 1080p · до 8 Мбит/с · VBR"
                                 StatusPreset.MAX->"До 4K · до 24 Мбит/с · до 60 FPS"
                                 StatusPreset.LOSSLESS->"Только для фото"
+                                StatusPreset.SMART_COPY->"SDR H.264/AAC · перенос и оптимизация нарезки"
                             } else when(preset) { StatusPreset.COMPAT->"До 1600 px · JPEG 94–96%";StatusPreset.AUTO->"До 1920 px · JPEG 96–98%";StatusPreset.ORIGINAL->"JPEG / PNG · побайтовая копия";StatusPreset.MAX->"До 3840 px · JPEG 100%";StatusPreset.LOSSLESS->"До 3840 px · PNG, без потерь при записи";else->"До 2560 px · JPEG 98–100%" },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                         }
                         RadioButton(selected,onClick=null,enabled=enabled)
@@ -431,6 +432,17 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         }
         }
         if(options.statusPreset==StatusPreset.ORIGINAL) return@Column
+        if(options.statusPreset==StatusPreset.SMART_COPY) {
+            Text("Без фильтров и изменения разрешения. Нарезка может перекодировать часть или весь ролик; фактический способ будет указан в результате.",style=MaterialTheme.typography.bodySmall)
+            if(input!=null && !smartCopyEligible(input.facts)) Text("Исходник не подходит: требуется SDR MP4 H.264/AAC.",color=colors.error)
+            Text("Нарезка Smart Cut",style=MaterialTheme.typography.titleMedium)
+            listOf(0,30,60,90).chunked(2).forEach { durations ->
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    durations.forEach { n -> FilterChip(selected=options.segmentSeconds==n,onClick={onChange(options.copy(segmentSeconds=n))},label={Text(if(n==0) "Нет" else "$n сек.")},enabled=enabled) }
+                }
+            }
+            return@Column
+        }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Option("Формат 9:16",if(!isVideo && options.statusPreset!=null) "720×1280 / 1080×1920 / 1440×2560 по профилю; без растягивания." else "Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
@@ -797,6 +809,14 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     Preview(Uri.fromFile(out.file),out.facts.video,Modifier.fillMaxWidth().height(210.dp))
                                     Text(if(out.copied) "Оригинал без перекодирования" else if(out.fallback) "Резервное кодирование" else "Обработано",style=MaterialTheme.typography.titleMedium)
                                     FactsText(out.facts,out.file.length())
+                                    out.videoConversion?.let { kind ->
+                                        Text(when(kind) {
+                                            "TRANSMUXED"->"Дорожки перенесены без перекодирования"
+                                            "PARTIAL"->"Частичное перекодирование дорожек"
+                                            "TRANSCODED"->"Видео перекодировано"
+                                            else->"Способ преобразования не подтверждён"
+                                        },style=MaterialTheme.typography.bodySmall)
+                                    }
                                     exportSavings(out.sourceBytes,out.file.length())?.let { saved ->
                                         Text(if(saved>=0) "Размер меньше на %.1f%%".format(saved) else "Размер больше на %.1f%%".format(-saved),style=MaterialTheme.typography.bodySmall)
                                     }

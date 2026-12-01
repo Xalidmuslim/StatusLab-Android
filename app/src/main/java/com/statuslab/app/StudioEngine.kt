@@ -39,7 +39,7 @@ data class StudioOutput(
     val trial: TrialTag? = null,val requestedPlan: QualityPlan? = null,val targetExceeded:Boolean = false,
     val photoPreset:StatusPreset?=null,val actualJpeg:Int?=null,
     val sourceSegment:Segment?=null,val sourceBytes:Long?=null,
-    val warnings:List<String> = emptyList()
+    val warnings:List<String> = emptyList(),val videoConversion:String?=null
 )
 data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION)
 data class LabRequest(val session:String,val whatsappVersion:String,val route:String,val expanded:Boolean=false)
@@ -240,36 +240,55 @@ class StudioEngine(private val context: Context) {
         } finally { if(!source.isRecycled) source.recycle() }
     }
 
-    private suspend fun video(input: StudioInput, options: QualityOptions, plan: QualityPlan, segment: Segment, file: File, progress:(Int)->Unit) = coroutineScope {
+    private suspend fun video(input: StudioInput, options: QualityOptions, plan: QualityPlan, segment: Segment, file: File, progress:(Int)->Unit):String = coroutineScope {
         var transformer: Transformer?=null
         val polling=launch {
             val holder=ProgressHolder()
             while(isActive) { transformer?.let { if(it.getProgress(holder)==Transformer.PROGRESS_STATE_AVAILABLE) progress(holder.progress) };delay(250) }
         }
         try {
-            suspendCancellableCoroutine<Unit> { continuation ->
+            suspendCancellableCoroutine<String> { continuation ->
                 val item=MediaItem.Builder().setUri(input.uri).apply {
                     if(segment.startMs!=0L || segment.endMs<input.facts.durationMs) setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setStartPositionMs(segment.startMs).setEndPositionMs(segment.endMs).build())
                 }.build()
-                val presentation=Presentation.createForWidthAndHeight(plan.dimensions.width,plan.dimensions.height,Presentation.LAYOUT_SCALE_TO_FIT)
-                // Force the selected encoding settings even if the frame size is unchanged.
-                val forceEncoding=GlEffect { c,hdr -> presentation.toGlShaderProgram(c,hdr) }
-                val effects=mutableListOf<androidx.media3.common.Effect>(forceEncoding)
-                if(options.denoise) effects.add(GaussianBlur(0.6f))
-                if(plan.frameCap>0 && (input.facts.fps<=0 || input.facts.fps>plan.frameCap)) effects.add(FrameDropEffect.createDefaultFrameDropEffect(plan.frameCap.toFloat()))
-                val audioEffects=if(plan.audioBitrate>0) listOf<AudioProcessor>(ForceAudioEncode()) else emptyList()
+                val effects=mutableListOf<androidx.media3.common.Effect>()
+                if(!plan.smartCopy) {
+                    val presentation=Presentation.createForWidthAndHeight(plan.dimensions.width,plan.dimensions.height,Presentation.LAYOUT_SCALE_TO_FIT)
+                    // Force encoding only for explicit transcoding profiles.
+                    effects.add(GlEffect { c,hdr -> presentation.toGlShaderProgram(c,hdr) })
+                    if(options.denoise) effects.add(GaussianBlur(0.6f))
+                    if(plan.frameCap>0 && (input.facts.fps<=0 || input.facts.fps>plan.frameCap)) effects.add(FrameDropEffect.createDefaultFrameDropEffect(plan.frameCap.toFloat()))
+                }
+                val audioEffects=if(!plan.smartCopy && plan.audioBitrate>0) listOf<AudioProcessor>(ForceAudioEncode()) else emptyList()
                 val edited=EditedMediaItem.Builder(item).setEffects(Effects(audioEffects,effects)).build()
                 val composition=Composition.Builder(EditedMediaItemSequence.Builder(edited).build()).apply {
                     if(plan.toneMap) setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
                 }.build()
-                val videoSettings=VideoEncoderSettings.Builder().setBitrate(plan.bitrate).apply {
-                    if(plan.keyframeSeconds>0) setiFrameIntervalSeconds(plan.keyframeSeconds)
-                }.build()
-                val encoder=DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(videoSettings).apply {
-                    if(plan.audioBitrate>0) setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(plan.audioBitrate).build())
-                }.build()
-                val t=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).setEncoderFactory(encoder).addListener(object: Transformer.Listener {
-                    override fun onCompleted(composition: Composition, exportResult: ExportResult) { if(continuation.isActive) continuation.resume(Unit) }
+                val builder=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC)
+                if(plan.smartCopy) {
+                    if(segment.startMs!=0L || segment.endMs<input.facts.durationMs) builder.experimentalSetTrimOptimizationEnabled(true)
+                } else {
+                    val videoSettings=VideoEncoderSettings.Builder().setBitrate(plan.bitrate).apply {
+                        if(plan.keyframeSeconds>0) setiFrameIntervalSeconds(plan.keyframeSeconds)
+                    }.build()
+                    val encoder=DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(videoSettings).apply {
+                        if(plan.audioBitrate>0) setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(plan.audioBitrate).build())
+                    }.build()
+                    builder.setEncoderFactory(encoder)
+                }
+                val t=builder.addListener(object: Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        val videoProcess=exportResult.videoConversionProcess
+                        val audioProcess=exportResult.audioConversionProcess
+                        val kind=when {
+                            videoProcess==ExportResult.CONVERSION_PROCESS_TRANSMUXED &&
+                                (audioProcess==ExportResult.CONVERSION_PROCESS_TRANSMUXED || audioProcess==ExportResult.CONVERSION_PROCESS_NA) -> "TRANSMUXED"
+                            videoProcess==ExportResult.CONVERSION_PROCESS_TRANSMUXED || videoProcess==ExportResult.CONVERSION_PROCESS_TRANSMUXED_AND_TRANSCODED -> "PARTIAL"
+                            videoProcess==ExportResult.CONVERSION_PROCESS_TRANSCODED -> "TRANSCODED"
+                            else -> "UNKNOWN"
+                        }
+                        if(continuation.isActive) continuation.resume(kind)
+                    }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { if(continuation.isActive) continuation.resumeWithException(exportException) }
                 }).build()
                 transformer=t
@@ -296,6 +315,8 @@ class StudioEngine(private val context: Context) {
                 status("Файл ${index+1} из ${jobs.size} · анализ",-1)
                 val input=labInput ?: withContext(Dispatchers.IO) { inspectStudio(context,uri) }
                 val options=overrideOptions ?: request.settings.forMedia(input.facts.video)
+                if(options.statusPreset==StatusPreset.SMART_COPY)
+                    require(smartCopyEligible(input.facts)) { "Smart Copy: нужен SDR MP4 с H.264 и AAC (или без звука). Для других видео используйте Ultra HD." }
                 val segments=if(input.facts.video) splitSegments(input.facts.durationMs,if(options.statusPreset==StatusPreset.ORIGINAL) 0 else options.segmentSeconds) else listOf(Segment(0,0))
                 check(totalParts+segments.size<=500) { "Лимит очереди: 500 выходных файлов" }
                 totalParts+=segments.size
@@ -307,7 +328,7 @@ class StudioEngine(private val context: Context) {
                     val finalFile=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+"."+extension)
                     val file=File(directory,"pending_"+finalFile.name)
                     val mime=mimeOfFile(finalFile)
-                    var copied=false;var fallback=false;var complete=false;var jpegQuality:Int?=null
+                    var copied=false;var fallback=false;var complete=false;var jpegQuality:Int?=null;var conversion:String?=null
                     try {
                         val estimate=if(plan.copyOriginal) input.bytes ?: 128_000_000 else if(input.facts.video) ((segment.endMs-segment.startMs)*(plan.bitrate.toLong()+192_000)/8000L).coerceAtLeast(8_000_000) else if(plan.png || maxOf(plan.dimensions.width,plan.dimensions.height)>2560) 96_000_000L else 32_000_000L
                         check(StatFs(directory.path).availableBytes>estimate+64_000_000L) { "Недостаточно свободного места" }
@@ -320,7 +341,7 @@ class StudioEngine(private val context: Context) {
                         }
                         else if(!input.facts.video) jpegQuality=photo(input,options,plan,file)
                         else {
-                            try { video(input,options,plan,segment,file) { status(label,it) } }
+                            try { conversion=video(input,options,plan,segment,file) { status(label,it) } }
                             catch(e:CancellationException) { throw e }
                             catch(e:Exception) {
                                 if(e !is ExportException && !isRecoverableCodecError(e)) throw e
@@ -328,17 +349,17 @@ class StudioEngine(private val context: Context) {
                                 file.delete();fallback=true
                                 val safe=safeCodecPlan(plan)
                                 actualPlan=safe
-                                video(input,options.copy(denoise=false),safe,segment,file) { status("$label · резервный режим",it) }
+                                conversion=video(input,options.copy(denoise=false),safe,segment,file) { status("$label · резервный режим",it) }
                             }
                             if(actualPlan.videoTargetBytes>0 && file.length()>actualPlan.videoTargetBytes) {
                                 val next=retryForSize(actualPlan,file.length(),actualPlan.videoTargetBytes)
                                 if(next.bitrate<actualPlan.bitrate) {
                                     val alternative=File(directory,"retry_"+UUID.randomUUID()+".mp4")
                                     try {
-                                        video(input,if(fallback) options.copy(denoise=false) else options,next,segment,alternative) { status("$label · коррекция размера",it) }
+                                        val retryConversion=video(input,if(fallback) options.copy(denoise=false) else options,next,segment,alternative) { status("$label · коррекция размера",it) }
                                         if(alternative.length() in 1 until file.length()) {
                                             val retryFacts=withContext(Dispatchers.IO) { inspectStudio(context,Uri.fromFile(alternative),mime,false).facts }
-                                            if(retryFacts.video && retryFacts.durationMs>0 && alternative.renameTo(file)) actualPlan=next
+                                            if(retryFacts.video && retryFacts.durationMs>0 && alternative.renameTo(file)) { actualPlan=next;conversion=retryConversion }
                                         }
                                     } catch(ex:CancellationException) { throw ex }
                                       catch(ex:Exception) {
@@ -364,7 +385,7 @@ class StudioEngine(private val context: Context) {
                             val stored=withContext(Dispatchers.IO) { ExportHistory(context).save(finalFile,input.uri,request.settings,if(input.facts.video) segment else null) }
                             if(!stored) ProcessingDiagnostics.record(context,"История экспорта",IllegalStateException("Metadata save failed"))
                         }
-                        output(StudioOutput(finalFile,mime,facts,copied,fallback,input.uri,trial,actualPlan,exceeded,if(input.facts.video) null else options.statusPreset,jpegQuality,if(input.facts.video) segment else null,input.bytes.takeIf { fullSource },warnings))
+                        output(StudioOutput(finalFile,mime,facts,copied,fallback,input.uri,trial,actualPlan,exceeded,if(input.facts.video) null else options.statusPreset,jpegQuality,if(input.facts.video) segment else null,input.bytes.takeIf { fullSource },warnings,conversion))
                     } finally { if(!complete) file.delete() }
                 }
             } catch(e:CancellationException) { throw e }

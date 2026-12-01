@@ -7,19 +7,22 @@ const val PHOTO_PROFILE_VERSION = "2026-12-01.5"
 fun profileVersionFor(video:Boolean)=if(video) STATUS_PROFILE_VERSION else PHOTO_PROFILE_VERSION
 enum class StatusPreset(val label:String) {
     AUTO("Адаптивный"), COMPAT("Совместимость"), DETAIL("Детализация"), SMOOTH("Плавность"),
-    ORIGINAL("Оригинал"), ULTRA("Ultra HD"), MAX("Max"), LOSSLESS("PNG Lossless");
+    ORIGINAL("Оригинал"), ULTRA("Ultra HD"), MAX("Max"), LOSSLESS("PNG Lossless"), SMART_COPY("Smart Copy / Cut");
 }
 fun selectStatusPreset(options:QualityOptions,preset:StatusPreset?,video:Boolean):QualityOptions =
     if(preset==StatusPreset.ORIGINAL) options.copy(statusPreset=preset,portrait=false,segmentSeconds=0,enhance=false,denoise=false,copyCompatible=true,photoMaxEdge=null,photoJpeg=null)
+    else if(preset==StatusPreset.SMART_COPY) options.copy(statusPreset=preset,portrait=false,enhance=false,denoise=false,copyCompatible=false)
     else options.copy(statusPreset=preset,copyCompatible=if(video || preset==null) options.copyCompatible else false,
         photoMaxEdge=if(video) options.photoMaxEdge else null,photoJpeg=if(video) options.photoJpeg else null)
 fun availableStatusPresets(video:Boolean):List<StatusPreset> =
     if(video) StatusPreset.entries.filter { it!=StatusPreset.LOSSLESS }
-    else StatusPreset.entries.filter { it!=StatusPreset.SMOOTH && it!=StatusPreset.ULTRA }
+    else StatusPreset.entries.filter { it!=StatusPreset.SMOOTH && it!=StatusPreset.ULTRA && it!=StatusPreset.SMART_COPY }
 fun labPresets(video:Boolean,expanded:Boolean=false):List<StatusPreset> {
     val basic=if(video) listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.SMOOTH) else listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.AUTO)
     return if(!expanded) basic else basic+(if(video) listOf(StatusPreset.ULTRA,StatusPreset.MAX) else listOf(StatusPreset.MAX,StatusPreset.LOSSLESS))
 }
+internal fun smartCopyEligible(source:MediaFacts)=source.video && source.mime=="video/mp4" && !source.hdr &&
+    source.videoCodec=="video/avc" && (source.audioCodec==null || source.audioCodec=="audio/mp4a-latm")
 internal fun hasVideoSizeTarget(preset:StatusPreset?)=preset in listOf(StatusPreset.COMPAT,StatusPreset.AUTO,StatusPreset.DETAIL,StatusPreset.SMOOTH)
 
 fun videoBudget(targetMb:Int,durationMs:Long,audioBitrate:Int):Int {
@@ -45,6 +48,8 @@ fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDur
     val preset=requireNotNull(options.statusPreset)
     if(preset==StatusPreset.ORIGINAL) return QualityPlan(Dimensions(source.width,source.height),
         source.bitrate.coerceIn(0,Int.MAX_VALUE.toLong()).toInt(),0,true,scene,false)
+    if(source.video && preset==StatusPreset.SMART_COPY) return QualityPlan(Dimensions(source.width,source.height),
+        source.bitrate.coerceIn(120_000L,Int.MAX_VALUE.toLong()).toInt(),0,false,scene,false,smartCopy=true)
     if(!source.video) {
         val manualEdge=options.photoMaxEdge?.takeIf { it in listOf(1280,1600,1920,2560,3840) }
         val manualJpeg=options.photoJpeg?.coerceIn(80,100)
