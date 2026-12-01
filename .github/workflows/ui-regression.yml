@@ -13,6 +13,7 @@ on:
       - feature/statuslab-0.5-smart-quality
       - feature/statuslab-0.6-lab-control
       - feature/statuslab-0.7-editor-projects
+      - fix/statuslab-0.7.1-photo-comparison
   workflow_dispatch:
 permissions:
   contents: read
