@@ -147,11 +147,18 @@ private fun VideoPreview(uri:Uri) {
     AndroidView(factory={view},modifier=Modifier.fillMaxWidth().height(260.dp))
 }
 @Composable
-internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long=0L) {
+internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long=0L,beforeLabel:String="Оригинал",afterLabel:String="Результат") {
     val context=LocalContext.current
-    val edge=remember(video) {
+    var detailed by remember(before,after,video) { mutableStateOf(false) }
+    var position by remember(before,after,video,beforeTimeUs) { mutableFloatStateOf(0.5f) }
+    val edge=remember(video,detailed) {
         val manager=context.getSystemService(ActivityManager::class.java)
-        if(video) 1280 else comparisonPhotoEdge(manager.isLowRamDevice,manager.memoryClass)
+        if(video) 1280 else if(detailed) detailedComparisonEdge(manager.isLowRamDevice,manager.memoryClass)
+        else comparisonPhotoEdge(manager.isLowRamDevice,manager.memoryClass)
+    }
+    val info by produceState<PhotoCompareInfo?>(null,before,after,video) {
+        value=null
+        if(!video) value=withContext(Dispatchers.IO) { photoCompareInfo(context,before,after) }
     }
     val pair by produceState<Pair<ImageBitmap?,ImageBitmap?>>(null to null,before,after,video,beforeTimeUs,edge) {
         value=null to null
@@ -168,20 +175,34 @@ internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long
                         Text("До / После",style=MaterialTheme.typography.titleLarge)
                         TextButton(onClick={fullscreen=false}) { Text("Закрыть") }
                     }
-                    CompareCanvas(a,b,video,edge,true)
+                    CompareCanvas(a,b,video,edge,true,position,{position=it},beforeLabel,afterLabel)
                 }
             }
         }
         TextButton(onClick={fullscreen=false}) { Text("Вернуться к сравнению") }
     } else {
-        CompareCanvas(a,b,video,edge,false)
+        CompareCanvas(a,b,video,edge,false,position,{position=it},beforeLabel,afterLabel)
         OutlinedButton(onClick={fullscreen=true},modifier=Modifier.fillMaxWidth()) { Text("На весь экран") }
+        if(!video) {
+            OutlinedButton(onClick={detailed=!detailed},modifier=Modifier.fillMaxWidth()) { Text(if(detailed) "Обычный предпросмотр" else "Повышенная детализация") }
+            Text("Декодировано: ${a.width} × ${a.height} / ${b.width} × ${b.height}",style=MaterialTheme.typography.bodySmall)
+            info?.let { m ->
+                m.before?.let { Text("$beforeLabel: ${it.facts.width} × ${it.facts.height} · ${sizeLabel(it.bytes)}",style=MaterialTheme.typography.bodySmall) }
+                m.after?.let { Text("$afterLabel: ${it.facts.width} × ${it.facts.height} · ${sizeLabel(it.bytes)}",style=MaterialTheme.typography.bodySmall) }
+                m.difference?.let { diff ->
+                    Text("RGB: средняя разница %.2f / 255 · различаются %.2f%% выборочных пикселей".format(diff.meanAbsoluteError,diff.changedFraction*100),style=MaterialTheme.typography.bodySmall)
+                    if(diff.changedFraction==0.0) Text("На нормализованной выборке различий не найдено. Это не доказательство побайтового равенства файлов.",style=MaterialTheme.typography.bodySmall)
+                    else Text("Оценка на общем размере до 720 px; разница не означает улучшение качества.",style=MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun CompareCanvas(a:ImageBitmap,b:ImageBitmap,video:Boolean,edge:Int,fullscreen:Boolean) {
-    var position by remember(a,b) { mutableFloatStateOf(0.5f) }
+private fun CompareCanvas(a:ImageBitmap,b:ImageBitmap,video:Boolean,edge:Int,fullscreen:Boolean,position:Float,onPosition:(Float)->Unit,beforeLabel:String,afterLabel:String) {
+    val currentPosition by rememberUpdatedState(position)
+    val setPosition by rememberUpdatedState(onPosition)
     var viewport by remember(a,b) { mutableStateOf(CompareViewport()) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     fun fitted(image:ImageBitmap,w:Float,h:Float):Pair<Float,Float> {
@@ -194,7 +215,7 @@ private fun CompareCanvas(a:ImageBitmap,b:ImageBitmap,video:Boolean,edge:Int,ful
         .pointerInput(a,b,canvasSize) {
             awaitEachGesture {
                 val down=awaitFirstDown(requireUnconsumed=false)
-                var dividerDrag=kotlin.math.abs(down.position.x-canvasSize.width*position)<=24.dp.toPx()
+                var dividerDrag=kotlin.math.abs(down.position.x-canvasSize.width*currentPosition)<=24.dp.toPx()
                 do {
                     val event=awaitPointerEvent()
                     val fingers=event.changes.count { it.pressed }
@@ -202,7 +223,7 @@ private fun CompareCanvas(a:ImageBitmap,b:ImageBitmap,video:Boolean,edge:Int,ful
                     if(fingers>=2) dividerDrag=false
                     if(fingers==1 && dividerDrag) {
                         val x=event.changes.first { it.pressed }.position.x
-                        if(canvasSize.width>0) position=(x/canvasSize.width).coerceIn(0f,1f)
+                        if(canvasSize.width>0) setPosition((x/canvasSize.width).coerceIn(0f,1f))
                         event.changes.forEach { if(it.pressed) it.consume() }
                     } else if(fingers>=2 || (fingers==1 && viewport.zoom>1f)) {
                         val centroid=event.calculateCentroid(useCurrent=false)
@@ -226,27 +247,36 @@ private fun CompareCanvas(a:ImageBitmap,b:ImageBitmap,video:Boolean,edge:Int,ful
         val (ao,asz)=rect(a);val (bo,bsz)=rect(b)
         clipRect {
             drawRect(Color.Black)
-            drawImage(b,dstOffset=bo,dstSize=bsz,filterQuality=FilterQuality.Medium)
-            clipRect(right=size.width*position) {
+            val bFilter=if(!video && (bsz.width>b.width || bsz.height>b.height)) FilterQuality.None else FilterQuality.Medium
+            val aFilter=if(!video && (asz.width>a.width || asz.height>a.height)) FilterQuality.None else FilterQuality.Medium
+            drawImage(b,dstOffset=bo,dstSize=bsz,filterQuality=bFilter)
+            if(position>0f) clipRect(right=size.width*position) {
                 drawRect(Color.Black)
-                drawImage(a,dstOffset=ao,dstSize=asz,filterQuality=FilterQuality.Medium)
+                drawImage(a,dstOffset=ao,dstSize=asz,filterQuality=aFilter)
             }
-            val x=size.width*position
-            drawLine(Color.White,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
-            drawCircle(Color.White,7.dp.toPx(),Offset(x,size.height/2))
+            if(position>0f && position<1f) {
+                val x=size.width*position
+                drawLine(Color.White,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
+                drawCircle(Color.White,7.dp.toPx(),Offset(x,size.height/2))
+            }
         }
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-        Text("Оригинал");Text("Результат")
+        Text(beforeLabel);Text(afterLabel)
     }
-    Slider(value=position,onValueChange={position=it},modifier=Modifier.testTag("compare-divider-slider"))
+    Slider(value=position,onValueChange=onPosition,modifier=Modifier.testTag("compare-divider-slider"))
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
         Text("Масштаб ${(viewport.zoom*100).roundToInt()}%",style=MaterialTheme.typography.bodyMedium,modifier=Modifier.testTag("compare-zoom-label"))
-        TextButton(onClick={viewport=CompareViewport();position=0.5f}) { Text("Сбросить") }
+        TextButton(onClick={viewport=CompareViewport();onPosition(0.5f)}) { Text("Сбросить") }
     }
-    Text("Перетащите белый разделитель. Два пальца — масштаб, один палец вне разделителя — перемещение.",style=MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        TextButton(onClick={onPosition(1f)},modifier=Modifier.weight(1f).testTag("compare-show-original")) { Text("До") }
+        TextButton(onClick={onPosition(0.5f)},modifier=Modifier.weight(1f)) { Text("50 / 50") }
+        TextButton(onClick={onPosition(0f)},modifier=Modifier.weight(1f).testTag("compare-show-result")) { Text("После") }
+    }
+    Text("Разделитель — ползунок. Два пальца — масштаб, один палец вне разделителя — перемещение.",style=MaterialTheme.typography.bodySmall)
     if(video) Text("Сравнивается начало соответствующего фрагмента, не всё видео.",style=MaterialTheme.typography.bodySmall)
-    else Text("Предпросмотр до $edge px; увеличение не восстанавливает потерянные детали.",style=MaterialTheme.typography.bodySmall)
+    else Text("Предпросмотр до $edge px. При увеличении сверх декодированного размера пиксели показываются без сглаживания.",style=MaterialTheme.typography.bodySmall)
     if(kotlin.math.abs((a.width.toFloat()/a.height)/(b.width.toFloat()/b.height)-1f)>0.025f)
         Text("Пропорции различаются: изображения вписаны отдельно, пиксельное совпадение не гарантируется.",style=MaterialTheme.typography.bodySmall)
     }
@@ -779,7 +809,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                             OutlinedButton(onClick={publishedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))}) { Text("Импортировать полученный статус") }
                                             published?.let { uri ->
                                                 Text("Локальный экспорт / полученный файл")
-                                                ComparePreview(Uri.fromFile(out.file),uri,out.facts.video)
+                                                ComparePreview(Uri.fromFile(out.file),uri,out.facts.video,beforeLabel="Экспорт",afterLabel="Статус")
                                                 if(out.facts.video) SyncedVideoCompare(Uri.fromFile(out.file),uri,0L)
                                                 else DetailLossPanel(Uri.fromFile(out.file),uri)
                                             }
@@ -799,7 +829,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                             NamedLibraryPanel(library,settings,selected,!state.busy,onLoadPreset={settings=it;tab=0;if(selected.isNotEmpty()) pageName=StudioPage.EDITOR.name},onLoadProject={entry ->
                                 selected=entry.files;settings=entry.settings;tab=0;pageName=StudioPage.EDITOR.name;error=""
                             })
-                            Text("Временная история экспортов · 7 дней",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Временная история · 7 дней",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if(history.isEmpty()) item {
                             Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
@@ -889,7 +919,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.7.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.7.1-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
