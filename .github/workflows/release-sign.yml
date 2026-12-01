@@ -1,0 +1,63 @@
+name: StatusLab signed release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require successful CI and reviewed security reports for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" > runs.json
+          for name in 'Android debug build' 'Studio UI regression' 'StatusLab security'; do
+            jq -e --arg name "$name" '.workflow_runs | any(.name==$name and .conclusion=="success")' runs.json >/dev/null || { echo "Missing successful $name for this commit"; exit 1; }
+          done
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - run: gradle --no-daemon :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+      - name: Sign with protected persistent key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
+          EXPECTED_CERT: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_B64:?Missing protected keystore}" "${STORE_PASSWORD:?Missing store password}" "${KEY_PASSWORD:?Missing key password}" "${KEY_ALIAS:?Missing key alias}" "${EXPECTED_CERT:?Missing expected certificate fingerprint}"
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$dir/key.jks"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p release
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$dir/aligned.apk"
+          "$tools/apksigner" sign --ks "$dir/key.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD --out release/StatusLab-release.apk "$dir/aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs release/StatusLab-release.apk > release/signature.txt
+          actual="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' release/signature.txt | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          expected="$(printf '%s' "$EXPECTED_CERT" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+          test -n "$actual" && test "$actual" = "$expected"
+          "$tools/aapt" dump permissions release/StatusLab-release.apk > release/permissions.txt
+          ! grep -F 'android.permission.INTERNET' release/permissions.txt
+          sha256sum release/StatusLab-release.apk > release/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StatusLab-signed-release
+          path: release/
+          if-no-files-found: error

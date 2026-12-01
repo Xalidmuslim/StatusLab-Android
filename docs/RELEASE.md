@@ -1,0 +1,14 @@
+# Release and device validation
+
+Do not publish a debug APK as a production release. The owner must create and securely back up a persistent signing key offline, configure a protected GitHub environment named `release`, and add the environment secrets `ANDROID_SIGNING_KEYSTORE_BASE64`, `ANDROID_SIGNING_STORE_PASSWORD`, `ANDROID_SIGNING_KEY_PASSWORD`, `ANDROID_SIGNING_KEY_ALIAS` and the non-secret variable `ANDROID_SIGNING_CERT_SHA256` (certificate fingerprint). Never commit or paste the key/passwords into a chat. Set required reviewers on the environment when available. Run StatusLab signed release manually only after reviewing CodeQL, OSV, Gitleaks and MobSF reports for the same commit, and after the CI gates pass. The workflow verifies the exact certificate and produces an artifact without publishing automatically. The first release-key installation may require removal of an older differently signed debug APK; save all important media first.
+
+## Physical-device acceptance (not covered by emulator success)
+
+- Xiaomi 13 Ultra / HyperOS / Android 16: cold and warm launch, scroll, transitions, split comparison, pinch and pan, both themes, large font and TalkBack. Record frame timing using Perfetto or adb gfxinfo; report refresh rate separately from actual frame times.
+- 20-file mixed batch, 48/50 MP camera photo, panorama, rotated JPEG, transparent PNG, HEIC and wide-gamut photo. Measure peak RSS and time, cancellation, low storage and background processing.
+- H.264 / HEVC, SDR/HDR, 24/30/60 FPS, VFR, silent and AAC sources, rotation, 30/60s clipping, actual bitrate and frame count, A/V sync. Confirm all conformance warnings.
+- Kill and reopen during processing; restart explicitly; finished exports should remain readable, no pending files should appear in history. Restore settings after rotation and process recreation. Confirm export via gallery and WhatsApp/Business.
+- Publish matched photo/video variants to WhatsApp using two devices. Record app versions, route, received files, resolution, SSIM/PSNR, color and visual detail. Repeat with text, fine textures, movement and low light. No guarantee of WhatsApp compression behavior.
+- Record thermal state, battery and memory before/after; do not claim 120 FPS without device measurements.
+
+MobSF is a local runner static scan of the unsigned release APK (expected signing-related findings); source and runtime advisory scan coverage are limited. Review all findings and rerun static scan of the signed final APK before public distribution.
