@@ -34,6 +34,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.*
+import androidx.media3.transformer.Composition as MediaComposition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -170,8 +171,8 @@ class StatusModel(app: Application) : AndroidViewModel(app) {
             val encoder=DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(mode.bitrate).build()).build()
             val edited=EditedMediaItem.Builder(MediaItem.fromUri(source.uri)).setEffects(Effects(emptyList(),listOf(Presentation.createForWidthAndHeight(dimensions.width,dimensions.height,Presentation.LAYOUT_SCALE_TO_FIT)))).build()
             val t=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).setEncoderFactory(encoder).addListener(object: Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) { finish(file,"video/mp4") }
-                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { poll?.cancel(); poll=null; transformer=null; pending=null; file.delete(); busy=false; progress=-1; message=exportException.localizedMessage ?: "Ошибка кодирования" }
+                override fun onCompleted(composition: MediaComposition, exportResult: ExportResult) { finish(file,"video/mp4") }
+                override fun onError(composition: MediaComposition, exportResult: ExportResult, exportException: ExportException) { poll?.cancel(); poll=null; transformer=null; pending=null; file.delete(); busy=false; progress=-1; message=exportException.localizedMessage ?: "Ошибка кодирования" }
             }).build()
             transformer=t
             t.start(edited,file.path)
