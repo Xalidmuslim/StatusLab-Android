@@ -1,0 +1,96 @@
+package com.statuslab.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.compose.runtime.*
+import androidx.core.app.ServiceCompat
+import kotlinx.coroutines.*
+import java.io.File
+
+object StudioState {
+    var busy by mutableStateOf(false); internal set
+    var status by mutableStateOf(""); internal set
+    var progress by mutableIntStateOf(-1); internal set
+    var outputs by mutableStateOf<List<StudioOutput>>(emptyList()); internal set
+    var errors by mutableStateOf<List<String>>(emptyList()); internal set
+    internal var request: StudioRequest?=null
+    fun start(context: Context, request: StudioRequest) {
+        if(busy) return
+        this.request=request; outputs=emptyList();errors=emptyList();busy=true;status="Подготовка";progress=-1
+        try { context.startForegroundService(Intent(context,StudioService::class.java).setAction(StudioService.START)) }
+        catch(e:Exception) { this.request=null;busy=false;errors=listOf(e.localizedMessage ?: "Не удалось запустить обработку") }
+    }
+    fun cancel(context:Context) {
+        if(busy) context.stopService(Intent(context,StudioService::class.java))
+    }
+}
+
+class StudioService: Service() {
+    companion object { const val START="com.statuslab.app.START"; private const val CHANNEL="statuslab_processing"; private const val ID=4102 }
+    private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
+    private var worker: Job?=null
+    private var completed=false
+    private val manager get()=getSystemService(NotificationManager::class.java)
+    override fun onBind(intent:Intent?):IBinder?=null
+    private fun notification(title:String, message:String, ongoing:Boolean, progress:Int=-1):Notification {
+        val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this,CHANNEL).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(title).setContentText(message)
+            .setContentIntent(open).setOngoing(ongoing).setOnlyAlertOnce(true).apply {
+                if(ongoing) setProgress(100,progress.coerceAtLeast(0),progress<0) else setAutoCancel(true)
+            }.build()
+    }
+    @SuppressLint("MissingPermission")
+    private fun notifyIfAllowed(n:Notification) {
+        if(Build.VERSION.SDK_INT<33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED) manager.notify(ID,n)
+    }
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        if(worker?.isActive==true) return START_NOT_STICKY
+        val request=StudioState.request
+        manager.createNotificationChannel(NotificationChannel(CHANNEL,"Обработка StatusLab",NotificationManager.IMPORTANCE_LOW))
+        val type=if(Build.VERSION.SDK_INT>=35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else if(Build.VERSION.SDK_INT>=29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+        ServiceCompat.startForeground(this,ID,notification("StatusLab","Подготовка файлов",true),type)
+        if(request==null || intent?.action!=START) { stopSelf();return START_NOT_STICKY }
+        StudioState.request=null
+        worker=scope.launch {
+            try {
+                withContext(Dispatchers.IO) { cleanExpired(applicationContext) }
+                StudioEngine(applicationContext).process(request,{ message,pct ->
+                    StudioState.status=message;StudioState.progress=pct
+                    notifyIfAllowed(notification("StatusLab",message,true,pct))
+                },{ StudioState.outputs=StudioState.outputs+it },{ StudioState.errors=StudioState.errors+it })
+                completed=true
+                StudioState.status="Готово: ${StudioState.outputs.size} файлов"
+            } catch(e:CancellationException) { StudioState.status="Обработка отменена";throw e }
+              catch(e:Exception) { StudioState.errors=StudioState.errors+(e.localizedMessage ?: "Ошибка обработки");StudioState.status="Ошибка" }
+            finally {
+                StudioState.busy=false;StudioState.progress=-1
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                if(completed) notifyIfAllowed(notification("StatusLab",StudioState.status,false))
+                stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+    override fun onTimeout(startId:Int,fgsType:Int) { worker?.cancel();stopSelf() }
+    override fun onDestroy() {
+        scope.cancel()
+        if(StudioState.busy) { StudioState.busy=false;StudioState.progress=-1;StudioState.request=null;StudioState.status="Обработка остановлена" }
+        super.onDestroy()
+    }
+}
+fun cleanExpired(context:Context) {
+    val cutoff=System.currentTimeMillis()-7L*24*60*60*1000
+    studioExports(context).listFiles()?.filter { it.isFile && it.lastModified()<cutoff }?.forEach { it.delete() }
+}
+fun historyFiles(context:Context):List<File> = studioExports(context).listFiles()?.filter { it.isFile && it.length()>0 && (it.extension=="mp4" || it.extension=="jpg") }?.sortedByDescending { it.lastModified() } ?: emptyList()
