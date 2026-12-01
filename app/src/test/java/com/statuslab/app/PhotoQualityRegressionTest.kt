@@ -36,7 +36,7 @@ class PhotoQualityRegressionTest {
     }
     @Test fun portraitRemainsStatusSizeAndDoesNotUpscaleSmallPhoto() {
         val p=planQuality(photo,QualityOptions(statusPreset=StatusPreset.DETAIL,portrait=true))
-        assertEquals(Dimensions(1080,1920),p.dimensions)
+        assertEquals(Dimensions(1440,2560),p.dimensions)
         assertEquals(Dimensions(301,503),fitPhotoDimensions(301,503,1920))
     }
 }

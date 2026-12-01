@@ -63,10 +63,10 @@ class LabStore(context:Context) {
     fun get(video:Boolean):CalibratedProfile?=runCatching {
         val j=JSONObject(preferences.getString(key(video),null) ?: return null)
         val profile=CalibratedProfile(StatusPreset.valueOf(j.getString("preset")),j.getString("whatsapp"),j.getString("route"),j.getString("profile"),j.getDouble("ssim"),j.getLong("date"),video)
-        profile.takeIf { it.profileVersion==STATUS_PROFILE_VERSION && it.score.isFinite() && it.score in -1.0..1.0 && (video || it.preset!=StatusPreset.SMOOTH) }
+        profile.takeIf { it.profileVersion==profileVersionFor(video) && it.score.isFinite() && it.score in -1.0..1.0 && (video || it.preset!=StatusPreset.SMOOTH) }
     }.getOrNull()
     fun save(video:Boolean,tag:TrialTag,score:TrialScore):CalibratedProfile {
-        require(tag.preset==score.preset && tag.profileVersion==STATUS_PROFILE_VERSION)
+        require(tag.preset==score.preset && tag.profileVersion==profileVersionFor(video))
         val p=CalibratedProfile(score.preset,tag.whatsappVersion,tag.route,tag.profileVersion,score.ssim,System.currentTimeMillis(),video)
         val json=JSONObject().put("preset",p.preset.name).put("whatsapp",p.whatsappVersion).put("route",p.route).put("profile",p.profileVersion).put("ssim",p.score).put("date",p.savedAt).toString()
         preferences.edit().putString(key(video),json).putString("record_"+key(video)+"_"+p.profileVersion+"_"+p.whatsappVersion+"_"+p.route,json).apply()

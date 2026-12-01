@@ -3,9 +3,13 @@ package com.statuslab.app
 import kotlin.math.*
 
 const val STATUS_PROFILE_VERSION = "2026-12-01.2"
+const val PHOTO_PROFILE_VERSION = "2026-12-01.3"
+fun profileVersionFor(video:Boolean)=if(video) STATUS_PROFILE_VERSION else PHOTO_PROFILE_VERSION
 enum class StatusPreset(val label:String) {
     AUTO("Адаптивный"), COMPAT("Совместимость"), DETAIL("Детализация"), SMOOTH("Плавность");
 }
+fun selectStatusPreset(options:QualityOptions,preset:StatusPreset?,video:Boolean):QualityOptions =
+    options.copy(statusPreset=preset,copyCompatible=if(video || preset==null) options.copyCompatible else false)
 fun labPresets(video:Boolean):List<StatusPreset> =
     if(video) listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.SMOOTH) else listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.AUTO)
 
@@ -32,7 +36,11 @@ fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDur
     val preset=requireNotNull(options.statusPreset)
     if(!source.video) {
         val maxEdge=when(preset) { StatusPreset.COMPAT->1600;StatusPreset.AUTO->1920;else->2560 }
-        val dims=if(options.portrait) Dimensions(1080,1920) else fitPhotoDimensions(source.width,source.height,maxEdge)
+        val dims=if(options.portrait) when(preset) {
+            StatusPreset.COMPAT->Dimensions(720,1280)
+            StatusPreset.AUTO->Dimensions(1080,1920)
+            else->Dimensions(1440,2560)
+        } else fitPhotoDimensions(source.width,source.height,maxEdge)
         val jpeg=when(preset) {
             StatusPreset.COMPAT->if(scene==Scene.TEXT) 96 else 94
             StatusPreset.AUTO->if(scene==Scene.TEXT) 98 else 96

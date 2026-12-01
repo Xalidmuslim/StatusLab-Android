@@ -24,6 +24,15 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -135,30 +144,76 @@ private fun VideoPreview(uri:Uri) {
     AndroidView(factory={view},modifier=Modifier.fillMaxWidth().height(260.dp))
 }
 @Composable
-private fun ComparePreview(before:Uri,after:Uri,video:Boolean) {
+internal fun ComparePreview(before:Uri,after:Uri,video:Boolean) {
     val context=LocalContext.current
     val pair by produceState<Pair<ImageBitmap?,ImageBitmap?>>(null to null,before,after,video) {
-        value=withContext(Dispatchers.IO) { thumb(context,before,video,720)?.asImageBitmap() to thumb(context,after,video,720)?.asImageBitmap() }
+        value=null to null
+        val edge=if(video) 1280 else 2560
+        value=withContext(Dispatchers.IO) { thumb(context,before,video,edge)?.asImageBitmap() to thumb(context,after,video,edge)?.asImageBitmap() }
     }
-    var position by remember(before,after) { mutableFloatStateOf(0.5f) }
+    var position by remember(before,after,video) { mutableFloatStateOf(0.5f) }
+    var viewport by remember(before,after,video) { mutableStateOf(CompareViewport()) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     val (a,b)=pair
-    if(a==null || b==null) { Text("Сравнение: кадр недоступен");return }
-    Canvas(Modifier.fillMaxWidth().height(250.dp).clip(MaterialTheme.shapes.large)) {
-        fun fitted(image:ImageBitmap):Pair<IntOffset,IntSize> {
-            val scale=minOf(size.width/image.width,size.height/image.height)
-            val w=(image.width*scale).roundToInt().coerceAtLeast(1);val h=(image.height*scale).roundToInt().coerceAtLeast(1)
-            return IntOffset(((size.width-w)/2).roundToInt(),((size.height-h)/2).roundToInt()) to IntSize(w,h)
-        }
-        val (ao,asz)=fitted(a);val (bo,bsz)=fitted(b)
-        drawRect(Color.Black)
-        drawImage(b,dstOffset=bo,dstSize=bsz)
-        clipRect(right=size.width*position) { drawRect(Color.Black);drawImage(a,dstOffset=ao,dstSize=asz) }
-        val x=size.width*position
-        drawLine(Color.White,androidx.compose.ui.geometry.Offset(x,0f),androidx.compose.ui.geometry.Offset(x,size.height),2.dp.toPx())
+    if(a==null || b==null) { Text("Сравнение: загрузка или кадр недоступен");return }
+    fun fitted(image:ImageBitmap,w:Float,h:Float):Pair<Float,Float> {
+        val scale=minOf(w/image.width,h/image.height)
+        return image.width*scale to image.height*scale
     }
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("Оригинал");Text("Результат") }
+    Canvas(Modifier.fillMaxWidth().height(340.dp).clip(MaterialTheme.shapes.large)
+        .testTag("compare-zoom-canvas").onSizeChanged { canvasSize=it;viewport=CompareViewport() }
+        .pointerInput(before,after,video,a,b,canvasSize) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed=false)
+                do {
+                    val event=awaitPointerEvent()
+                    val fingers=event.changes.count { it.pressed }
+                    if(event.changes.any { it.isConsumed }) break
+                    if(fingers>=2 || (fingers==1 && viewport.zoom>1f)) {
+                        val centroid=event.calculateCentroid(useCurrent=false)
+                        if(centroid.x.isFinite() && centroid.y.isFinite()) {
+                            val pan=event.calculatePan()
+                            val w=canvasSize.width.toFloat();val h=canvasSize.height.toFloat()
+                            val (aw,ah)=fitted(a,w,h);val (bw,bh)=fitted(b,w,h)
+                            viewport=viewport.transform(if(fingers>=2) event.calculateZoom() else 1f,pan.x,pan.y,centroid.x,centroid.y,w,h,maxOf(aw,bw),maxOf(ah,bh))
+                            event.changes.forEach { if(it.pressed) it.consume() }
+                        }
+                    }
+                } while(event.changes.any { it.pressed })
+            }
+        }) {
+        fun rect(image:ImageBitmap):Pair<IntOffset,IntSize> {
+            val (fw,fh)=fitted(image,size.width,size.height)
+            val w=(fw*viewport.zoom).roundToInt().coerceAtLeast(1)
+            val h=(fh*viewport.zoom).roundToInt().coerceAtLeast(1)
+            return IntOffset(((size.width-w)/2+viewport.x).roundToInt(),((size.height-h)/2+viewport.y).roundToInt()) to IntSize(w,h)
+        }
+        val (ao,asz)=rect(a);val (bo,bsz)=rect(b)
+        clipRect {
+            drawRect(Color.Black)
+            drawImage(b,dstOffset=bo,dstSize=bsz,filterQuality=FilterQuality.Medium)
+            clipRect(right=size.width*position) {
+                drawRect(Color.Black)
+                drawImage(a,dstOffset=ao,dstSize=asz,filterQuality=FilterQuality.Medium)
+            }
+            val x=size.width*position
+            drawLine(Color.White,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
+            drawCircle(Color.White,7.dp.toPx(),Offset(x,size.height/2))
+        }
+    }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
+        Text("Оригинал");Text("Результат")
+    }
     Slider(value=position,onValueChange={position=it})
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+        Text("Масштаб ${(viewport.zoom*100).roundToInt()}%",style=MaterialTheme.typography.bodyMedium,modifier=Modifier.testTag("compare-zoom-label"))
+        TextButton(onClick={viewport=CompareViewport();position=0.5f}) { Text("Сбросить") }
+    }
+    Text("Разведите два пальца для увеличения. Перемещайте увеличенную область одним пальцем.",style=MaterialTheme.typography.bodySmall)
     if(video) Text("Сравнивается первый кадр, не всё видео.",style=MaterialTheme.typography.bodySmall)
+    else Text("Предпросмотр до 2560 px; увеличение не восстанавливает потерянные детали.",style=MaterialTheme.typography.bodySmall)
+    if(kotlin.math.abs((a.width.toFloat()/a.height)/(b.width.toFloat()/b.height)-1f)>0.025f)
+        Text("Пропорции различаются: изображения вписаны отдельно, пиксельное совпадение не гарантируется.",style=MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -253,13 +308,13 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         }
         Text("Профиль качества",style=MaterialTheme.typography.titleLarge)
         Text(if(isVideo) "Разрешение и битрейт" else "Разрешение и качество JPEG",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
-        Option("WhatsApp Adaptive","Экспериментальные профили · $STATUS_PROFILE_VERSION",options.statusPreset!=null,enabled) { onChange(options.copy(statusPreset=if(it) StatusPreset.AUTO else null)) }
+        Option("WhatsApp Adaptive","Экспериментальные профили · ${profileVersionFor(isVideo)}",options.statusPreset!=null,enabled) { onChange(selectStatusPreset(options,if(it) StatusPreset.AUTO else null,isVideo)) }
         if(options.statusPreset!=null) {
             val presets=StatusPreset.entries.filter { isVideo || it!=StatusPreset.SMOOTH }
             presets.forEach { preset ->
                 val selected=options.statusPreset==preset
                 Surface(shape=MaterialTheme.shapes.medium,color=if(selected) colors.primaryContainer else colors.surface,border=BorderStroke(1.dp,if(selected) colors.primary else colors.outlineVariant)) {
-                    Row(Modifier.fillMaxWidth().selectable(selected=selected,enabled=enabled,role=Role.RadioButton,onClick={tick();onChange(options.copy(statusPreset=preset))}).padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().selectable(selected=selected,enabled=enabled,role=Role.RadioButton,onClick={tick();onChange(selectStatusPreset(options,preset,isVideo))}).padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(preset.label,style=MaterialTheme.typography.titleMedium)
                             Text(if(isVideo) when(preset) {
@@ -300,10 +355,10 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
         }
         Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=colors.surface)) {
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Option("Формат 9:16","Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
+                Option("Формат 9:16",if(!isVideo && options.statusPreset!=null) "720×1280 / 1080×1920 / 1440×2560 по профилю; без растягивания." else "Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
                 HorizontalDivider(color=colors.outlineVariant)
                 if(!isVideo && options.statusPreset!=null) {
-                    if(options.statusPreset!=StatusPreset.COMPAT) Option("Без повторного сжатия JPEG","Совместимый оригинал без изменения размера и фильтров. Метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                    if(options.statusPreset!=StatusPreset.COMPAT) Option("Без повторного сжатия JPEG","При включении подходящий оригинал будет скопирован вместо кодирования. Метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                     else Text("Совместимость уменьшает размер фотографии. Для мелкого текста выбирайте Детализацию.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                 } else if(options.statusPreset==null) Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                 else Text("Adaptive использует перекодирование. Для копирования совместимых оригиналов отключите Adaptive.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
@@ -463,7 +518,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
     val historyScroll=rememberLazyListState()
     val settingsScroll=rememberLazyListState()
     var selected by remember { mutableStateOf(initialSelection.distinct().take(20)) }
-    var settings by remember { mutableStateOf(MediaQualitySettings(photo=QualityOptions(statusPreset=StatusPreset.AUTO),video=QualityOptions(statusPreset=StatusPreset.AUTO))) }
+    var settings by remember { mutableStateOf(MediaQualitySettings(photo=QualityOptions(statusPreset=StatusPreset.AUTO,copyCompatible=false),video=QualityOptions(statusPreset=StatusPreset.AUTO))) }
     val lab=remember { LabUiState() }
     var photoCalibration by remember { mutableStateOf(LabStore(context).get(false)) }
     var videoCalibration by remember { mutableStateOf(LabStore(context).get(true)) }
@@ -622,6 +677,10 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     Preview(Uri.fromFile(out.file),out.facts.video,Modifier.fillMaxWidth().height(210.dp))
                                     Text(if(out.copied) "Оригинал без перекодирования" else if(out.fallback) "Резервное кодирование" else "Обработано",style=MaterialTheme.typography.titleMedium)
                                     FactsText(out.facts,out.file.length())
+                                    if(!out.facts.video) {
+                                        out.photoPreset?.let { Text("Профиль: ${it.label}",style=MaterialTheme.typography.bodySmall) }
+                                        out.actualJpeg?.let { Text("Экспорт JPEG: $it%",style=MaterialTheme.typography.bodySmall) }
+                                    }
                                     out.trial?.let { Text("Lab · ${it.preset.label}",style=MaterialTheme.typography.bodySmall) }
                                     if(out.targetExceeded) Text("Целевой размер превышен",color=MaterialTheme.colorScheme.error)
                                     var playing by remember { mutableStateOf(false) }
@@ -722,7 +781,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.4.3 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.4.4 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

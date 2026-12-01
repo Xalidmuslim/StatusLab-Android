@@ -36,7 +36,8 @@ data class StudioInput(val uri: Uri,val facts: MediaFacts,val bytes: Long?)
 data class StudioOutput(
     val file: File,val mime: String,val facts: MediaFacts,
     val copied: Boolean,val fallback: Boolean,val original: Uri,
-    val trial: TrialTag? = null,val requestedPlan: QualityPlan? = null,val targetExceeded:Boolean = false
+    val trial: TrialTag? = null,val requestedPlan: QualityPlan? = null,val targetExceeded:Boolean = false,
+    val photoPreset:StatusPreset?=null,val actualJpeg:Int?=null
 )
 data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION)
 data class LabRequest(val session:String,val whatsappVersion:String,val route:String)
@@ -181,7 +182,7 @@ private class ForceAudioEncode:BaseAudioProcessor() {
 }
 @androidx.annotation.OptIn(UnstableApi::class)
 class StudioEngine(private val context: Context) {
-    private suspend fun photo(input: StudioInput, options: QualityOptions, plan: QualityPlan, file: File) = withContext(Dispatchers.IO) {
+    private suspend fun photo(input: StudioInput, options: QualityOptions, plan: QualityPlan, file: File):Int = withContext(Dispatchers.IO) {
         val source=ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,input.uri)) { decoder,info,_ ->
             val scale=minOf(1.0,plan.dimensions.width.toDouble()/info.size.width,plan.dimensions.height.toDouble()/info.size.height)
             decoder.setTargetSize((info.size.width*scale).roundToInt().coerceAtLeast(1),(info.size.height*scale).roundToInt().coerceAtLeast(1))
@@ -205,6 +206,7 @@ class StudioEngine(private val context: Context) {
                     if(plan.jpegTargetBytes<=0 || file.length()<=plan.jpegTargetBytes || quality<=plan.minJpeg) break
                     quality=maxOf(plan.minJpeg,quality-3)
                 } while(true)
+                quality
             } finally { out.recycle() }
         } finally { source.recycle() }
     }
@@ -256,7 +258,7 @@ class StudioEngine(private val context: Context) {
         val labInput=if(request.lab!=null) withContext(Dispatchers.IO) { inspectStudio(context,request.files.single()) } else null
         val jobs=if(request.lab!=null && labInput!=null) {
             require(!labInput.facts.video || labInput.facts.durationMs<=60_000) { "Для лаборатории выберите видео до 60 секунд" }
-            labPresets(labInput.facts.video).map { preset -> Triple(labInput.uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route)) }
+            labPresets(labInput.facts.video).map { preset -> Triple(labInput.uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route,profileVersionFor(labInput.facts.video))) }
         } else request.files.map { Triple(it,null,null) }
         jobs.forEachIndexed { index,job ->
             val (uri,overrideOptions,trial)=job
@@ -274,14 +276,14 @@ class StudioEngine(private val context: Context) {
                     var actualPlan=plan
                     val file=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+(if(input.facts.video) ".mp4" else ".jpg"))
                     val mime=mimeOfFile(file)
-                    var copied=false;var fallback=false;var complete=false
+                    var copied=false;var fallback=false;var complete=false;var jpegQuality:Int?=null
                     try {
                         val estimate=if(plan.copyOriginal) input.bytes ?: 128_000_000 else if(input.facts.video) ((segment.endMs-segment.startMs)*(plan.bitrate.toLong()+192_000)/8000L).coerceAtLeast(8_000_000) else 32_000_000L
                         check(StatFs(directory.path).availableBytes>estimate+64_000_000L) { "Недостаточно свободного места" }
                         val label=if(trial!=null) "Lab · ${trial.preset.label}" else "Файл ${index+1}/${jobs.size} · часть ${part+1}/${segments.size}"
                         status(label,-1)
                         if(plan.copyOriginal) { copyStream(context,input.uri,file);copied=true }
-                        else if(!input.facts.video) photo(input,options,plan,file)
+                        else if(!input.facts.video) jpegQuality=photo(input,options,plan,file)
                         else {
                             try { video(input,options,plan,segment,file) { status(label,it) } }
                             catch(e:CancellationException) { throw e }
@@ -317,7 +319,7 @@ class StudioEngine(private val context: Context) {
                             inspectStudio(context,Uri.fromFile(file),mime,false).facts
                         }
                         val target=if(input.facts.video) actualPlan.videoTargetBytes else actualPlan.jpegTargetBytes
-                        output(StudioOutput(file,mime,facts,copied,fallback,input.uri,trial,actualPlan,target>0 && file.length()>target));complete=true
+                        output(StudioOutput(file,mime,facts,copied,fallback,input.uri,trial,actualPlan,target>0 && file.length()>target,if(input.facts.video) null else options.statusPreset,jpegQuality));complete=true
                     } finally { if(!complete) file.delete() }
                 }
             } catch(e:CancellationException) { throw e }
