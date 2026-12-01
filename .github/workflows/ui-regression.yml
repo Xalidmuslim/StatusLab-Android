@@ -12,6 +12,7 @@ on:
       - fix/statuslab-0.4.6-release-stabilization
       - feature/statuslab-0.5-smart-quality
       - feature/statuslab-0.6-lab-control
+      - feature/statuslab-0.7-editor-projects
   workflow_dispatch:
 permissions:
   contents: read
