@@ -21,7 +21,7 @@ internal class ProjectStore(private val preferences:SharedPreferences) {
         .put("target",o.targetMb).put("photoEdge",o.photoMaxEdge ?: 0).put("photoJpeg",o.photoJpeg ?: 0)
         .put("photoFill",o.photoFill).put("photoX",photoAlignment(o.photoX).toDouble()).put("photoY",photoAlignment(o.photoY).toDouble())
         .put("photoBackground",o.photoBackground.name).put("photoColor",o.photoColor or 0xff000000.toInt())
-        .put("photoLanczos",o.photoLanczos).put("adaptiveSegments",o.adaptiveSegments)
+        .put("photoLanczos",o.photoLanczos).put("adaptiveSegments",o.adaptiveSegments).put("photoJpeg444",o.photoJpeg444)
     internal fun decodeOptions(j:JSONObject,d:QualityOptions):QualityOptions = QualityOptions(
         profile=Profile.entries.firstOrNull { it.name==j.optString("profile") },
         scene=Scene.entries.firstOrNull { it.name==j.optString("scene") } ?: d.scene,
@@ -38,7 +38,7 @@ internal class ProjectStore(private val preferences:SharedPreferences) {
         photoY=photoAlignment(j.optDouble("photoY",0.5).toFloat()),
         photoBackground=PhotoBackground.entries.firstOrNull { it.name==j.optString("photoBackground") } ?: PhotoBackground.WHITE,
         photoColor=j.optInt("photoColor",0xffffffff.toInt()) or 0xff000000.toInt(),
-        photoLanczos=j.optBoolean("photoLanczos",false),adaptiveSegments=j.optBoolean("adaptiveSegments",false)
+        photoLanczos=j.optBoolean("photoLanczos",false),adaptiveSegments=j.optBoolean("adaptiveSegments",false),photoJpeg444=j.optBoolean("photoJpeg444",false)
     )
     internal fun encode(files:List<Uri>,s:MediaQualitySettings)=JSONObject()
         .put("schema",1).put("files",JSONArray(files.distinct().take(20).map { it.toString() }))

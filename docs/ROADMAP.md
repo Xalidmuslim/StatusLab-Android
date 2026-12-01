@@ -60,3 +60,6 @@ All media input actions (photo/video/mixed, lab original/control/received, resul
 
 ## Native quality improvements
 Optional Lanczos-3 photo downsampling on Android: separable normalized anti-aliasing kernel, premultiplied alpha, bounded source decode and row cache. Existing decoder path unchanged by default, option persists, copies are disabled when requested. This is downsampling of the bounded decoded source, not a guarantee of full-resolution RAW processing. Optional clip-local video complexity analysis samples within each requested segment and replans bitrate/scene only when scene is AUTO and the media is being transcoded. It is not scene-cut detection or independently encoded/stiched scenes inside a clip. New unit and bitmap tests. Native JPEG 4:4:4, libx264 CRF/two-pass and VMAF remain unintegrated; no app relicensing or unverified binary dependency.
+
+## 0.9.1-alpha experimental native JPEG 4:4:4 branch
+Added pinned source-built libjpeg-turbo 3.2.1 via CMake ExternalProject and a bounded JNI wrapper; optional JPEG 4:4:4 in Android advanced photo settings, no forced change to old profiles. Sampling verification test and license assets. Native build/security/physical device gates remain. See docs/NATIVE_DEPENDENCIES.md. No x264/FFmpeg GPL code or VMAF bundled yet.

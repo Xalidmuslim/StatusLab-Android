@@ -2,7 +2,14 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.statuslab.app"
     compileSdk = 36
-    defaultConfig { applicationId = "com.statuslab.app"; minSdk = 28; targetSdk = 36; versionCode = 17; versionName = "0.9.0-alpha"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    defaultConfig { applicationId = "com.statuslab.app"; minSdk = 28; targetSdk = 36; versionCode = 18; versionName = "0.9.1-alpha"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

@@ -475,6 +475,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                         }
                     }
                     if(!isVideo) Option("Lanczos-3","Качественное уменьшение фото; медленнее стандартного декодирования. На больших исходниках действует лимит памяти.",options.photoLanczos,enabled) { onChange(options.copy(photoLanczos=it,copyCompatible=if(it) false else options.copyCompatible)) }
+                    if(!isVideo && options.statusPreset!=StatusPreset.LOSSLESS) Option("JPEG 4:4:4","Без уменьшения цветового разрешения при локальном кодировании; размер и время обработки могут увеличиться. "+if(Jpeg444.available) "" else "Кодировщик недоступен.",options.photoJpeg444,enabled && Jpeg444.available) { onChange(options.copy(photoJpeg444=it,copyCompatible=if(it) false else options.copyCompatible)) }
                     if(isVideo) Option("Анализ каждого фрагмента","Адаптация битрейта по содержанию отдельных частей при нарезке; не покадровый CRF.",options.adaptiveSegments,enabled) { onChange(options.copy(adaptiveSegments=it)) }
                     if(!isVideo && options.statusPreset!=null) {
                         Option("Ручное разрешение","Длинная сторона, без увеличения исходника.",options.photoMaxEdge!=null,enabled) { onChange(options.copy(photoMaxEdge=if(it) 1920 else null,copyCompatible=false)) }
@@ -954,7 +955,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.9.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.9.1-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

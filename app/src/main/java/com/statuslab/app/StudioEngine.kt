@@ -247,7 +247,8 @@ class StudioEngine(private val context: Context) {
                 var quality=plan.jpeg
                 do {
                     currentCoroutineContext().ensureActive()
-                    file.outputStream().use { check(out.compress(Bitmap.CompressFormat.JPEG,quality,it)) }
+                    if(options.photoJpeg444) check(Jpeg444.encode(out,file,quality.coerceIn(80,100))) { "Ошибка JPEG 4:4:4" }
+                    else file.outputStream().use { check(out.compress(Bitmap.CompressFormat.JPEG,quality,it)) }
                     if(plan.jpegTargetBytes<=0 || file.length()<=plan.jpegTargetBytes || quality<=plan.minJpeg) break
                     quality=maxOf(plan.minJpeg,quality-3)
                 } while(true)
