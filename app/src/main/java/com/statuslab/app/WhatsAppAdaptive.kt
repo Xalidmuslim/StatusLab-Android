@@ -2,7 +2,7 @@ package com.statuslab.app
 
 import kotlin.math.*
 
-const val STATUS_PROFILE_VERSION = "2026-12-01.1"
+const val STATUS_PROFILE_VERSION = "2026-12-01.2"
 enum class StatusPreset(val label:String) {
     AUTO("Адаптивный"), COMPAT("Совместимость"), DETAIL("Детализация"), SMOOTH("Плавность");
 }
@@ -22,18 +22,28 @@ fun fitStatusDimensions(width:Int,height:Int,maxEdge:Int):Dimensions {
     return Dimensions(even(width),even(height))
 }
 
+fun fitPhotoDimensions(width:Int,height:Int,maxEdge:Int):Dimensions {
+    require(width>=2 && height>=2 && maxEdge>=2)
+    val scale=minOf(1.0,maxEdge.toDouble()/maxOf(width,height))
+    return Dimensions((width*scale).roundToInt().coerceAtLeast(2),(height*scale).roundToInt().coerceAtLeast(2))
+}
+
 fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDurationMs:Long?):QualityPlan {
     val preset=requireNotNull(options.statusPreset)
     if(!source.video) {
-        val maxEdge=if(preset==StatusPreset.COMPAT) 1280 else 1920
-        val dims=if(options.portrait) if(maxEdge==1280) Dimensions(720,1280) else Dimensions(1080,1920) else fitDimensions(source.width,source.height,maxEdge)
+        val maxEdge=when(preset) { StatusPreset.COMPAT->1600;StatusPreset.AUTO->1920;else->2560 }
+        val dims=if(options.portrait) Dimensions(1080,1920) else fitPhotoDimensions(source.width,source.height,maxEdge)
         val jpeg=when(preset) {
-            StatusPreset.COMPAT->if(scene==Scene.TEXT) 90 else 86
-            StatusPreset.DETAIL,StatusPreset.SMOOTH->if(scene==Scene.TEXT) 95 else 93
-            StatusPreset.AUTO->if(scene==Scene.TEXT) 94 else if(source.edge>0.08) 92 else 89
+            StatusPreset.COMPAT->if(scene==Scene.TEXT) 96 else 94
+            StatusPreset.AUTO->if(scene==Scene.TEXT) 98 else 96
+            else->if(scene==Scene.TEXT) 100 else 98
         }
-        val target=when(preset) { StatusPreset.COMPAT->650_000L;StatusPreset.AUTO->1_000_000L;else->1_500_000L }
-        return QualityPlan(dims,0,jpeg,false,scene,false,jpegTargetBytes=target,minJpeg=if(scene==Scene.TEXT) 86 else 80)
+        val target=when(preset) { StatusPreset.COMPAT->1_500_000L;StatusPreset.AUTO->2_500_000L;else->0L }
+        val floor=when(preset) { StatusPreset.COMPAT->if(scene==Scene.TEXT) 93 else 91;StatusPreset.AUTO->if(scene==Scene.TEXT) 96 else 94;else->jpeg }
+        val copy=options.copyCompatible && preset!=StatusPreset.COMPAT && options.scene==Scene.AUTO &&
+            !options.portrait && !options.enhance && !options.denoise &&
+            source.mime=="image/jpeg" && !source.hdr && dims.width==source.width && dims.height==source.height
+        return QualityPlan(dims,0,jpeg,copy,scene,false,jpegTargetBytes=if(copy) 0L else target,minJpeg=floor)
     }
     val audio=if(source.audioCodec==null) 0 else if(preset==StatusPreset.COMPAT) 96_000 else 128_000
     val desiredCap=if(preset==StatusPreset.SMOOTH) 60 else 30

@@ -39,7 +39,8 @@ class ProcessingLaunchTest {
                 assertEquals(1,StudioState.outputs.size)
                 assertTrue(StudioState.outputs.single().file.length()>0)
             }
-            compose.onNodeWithText("Последний результат").performScrollTo().performClick()
+            compose.onNodeWithTag("studio-list-HOME").performScrollToNode(hasText("Последний результат"))
+            compose.onNodeWithText("Последний результат").performClick()
             compose.onNodeWithText("Результат",substring=false).assertExists()
         } finally {
             bitmap.recycle();file.delete()

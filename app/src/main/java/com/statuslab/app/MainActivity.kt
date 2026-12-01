@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -243,7 +244,8 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                             if(isVideo && p.toneMap) Text("HDR → SDR",color=colors.onPrimaryContainer)
                             if(p.frameCap>0) Text("До ${p.frameCap} FPS · ключевые кадры ${p.keyframeSeconds.toInt()} сек.",style=MaterialTheme.typography.bodySmall)
                             if(p.videoTargetBytes>0) Text("Цель до ${p.videoTargetBytes/1_000_000} МБ на фрагмент · не гарантия",style=MaterialTheme.typography.bodySmall)
-                            if(p.jpegTargetBytes>0) Text("Smart JPEG · цель ${sizeLabel(p.jpegTargetBytes)}",style=MaterialTheme.typography.bodySmall)
+                            if(p.jpegTargetBytes>0) Text("Цель ${sizeLabel(p.jpegTargetBytes)} · качество не ниже ${p.minJpeg}%",style=MaterialTheme.typography.bodySmall)
+                            if(!isVideo && options.statusPreset!=null && !p.copyOriginal && p.jpegTargetBytes==0L) Text("Приоритет качества · без снижения JPEG ради размера",style=MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -265,7 +267,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                                 StatusPreset.COMPAT->"До 720p · 30 FPS · AAC 96"
                                 StatusPreset.DETAIL->"До 1080p · 30 FPS · AAC 128"
                                 StatusPreset.SMOOTH->"До 1080p · до 60 FPS · AAC 128"
-                            } else when(preset) { StatusPreset.COMPAT->"До 1280 px · компактный JPEG";StatusPreset.AUTO->"До 1920 px · Smart JPEG";else->"До 1920 px · детализация текста" },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                            } else when(preset) { StatusPreset.COMPAT->"До 1600 px · JPEG 94–96%";StatusPreset.AUTO->"До 1920 px · JPEG 96–98%";else->"До 2560 px · JPEG 98–100%" },style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                         }
                         RadioButton(selected,onClick=null,enabled=enabled)
                     }
@@ -300,7 +302,10 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
             Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Option("Формат 9:16","Вписать без растягивания, с полями.",options.portrait,enabled) { onChange(options.copy(portrait=it)) }
                 HorizontalDivider(color=colors.outlineVariant)
-                if(options.statusPreset==null) Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                if(!isVideo && options.statusPreset!=null) {
+                    if(options.statusPreset!=StatusPreset.COMPAT) Option("Без повторного сжатия JPEG","Совместимый оригинал без изменения размера и фильтров. Метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
+                    else Text("Совместимость уменьшает размер фотографии. Для мелкого текста выбирайте Детализацию.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                } else if(options.statusPreset==null) Option("Сохранить оригинал","Для совместимых файлов в режиме авто; метаданные сохраняются.",options.copyCompatible,enabled) { onChange(options.copy(copyCompatible=it)) }
                 else Text("Adaptive использует перекодирование. Для копирования совместимых оригиналов отключите Adaptive.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
         }
@@ -537,7 +542,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
         }) { padding ->
         Crossfade(targetState=route,animationSpec=tween(180),modifier=Modifier.fillMaxSize().padding(padding),label="studio-route") { visible ->
             val scroll=when(visible) { StudioPage.HOME.name->homeScroll;StudioPage.EDITOR.name->editorScroll;StudioPage.RESULT.name->resultScroll;StudioPage.LAB.name->labScroll;"HISTORY"->historyScroll;else->settingsScroll }
-            LazyColumn(state=scroll,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=16.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            LazyColumn(state=scroll,modifier=Modifier.fillMaxSize().testTag("studio-list-"+visible),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=16.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
                 item {
                     Column(verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         when(visible) {
@@ -717,16 +722,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                OutlinedButton(onClick={
-                                    val diagnostic=ProcessingDiagnostics.last(context)
-                                    if(diagnostic==null) Toast.makeText(context,"Ошибок не записано",Toast.LENGTH_SHORT).show()
-                                    else {
-                                        val clipboard=context.getSystemService(android.content.ClipboardManager::class.java)
-                                        clipboard.setPrimaryClip(ClipData.newPlainText("StatusLab diagnostics",diagnostic))
-                                        Toast.makeText(context,"Диагностика скопирована",Toast.LENGTH_SHORT).show()
-                                    }
-                                },modifier=Modifier.fillMaxWidth()) { Text("Скопировать диагностику ошибки") }
-                                Text("StatusLab 0.4.2 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.4.3 · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

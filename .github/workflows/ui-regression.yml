@@ -6,6 +6,7 @@ on:
       - feature/statuslab-0.4-whatsapp-lab
       - fix/statuslab-0.4.1-processing-crash
       - fix/statuslab-0.4.2-foreground-type
+      - fix/statuslab-0.4.3-photo-quality
   workflow_dispatch:
 permissions:
   contents: read
