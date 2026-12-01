@@ -15,11 +15,13 @@ data class QualityOptions(
     val profile: Profile? = null, val scene: Scene = Scene.AUTO,
     val portrait: Boolean = false, val segmentSeconds: Int = 0,
     val enhance: Boolean = false, val denoise: Boolean = false,
-    val copyCompatible: Boolean = true
+    val copyCompatible: Boolean = true,
+    val statusPreset: StatusPreset? = null,
+    val targetMb: Int = 15
 )
 data class MediaQualitySettings(val photo: QualityOptions = QualityOptions(), val video: QualityOptions = QualityOptions()) {
     fun forMedia(isVideo: Boolean): QualityOptions = if(isVideo) video.copy(enhance=false)
-        else photo.copy(segmentSeconds=0,scene=if(photo.scene==Scene.MOTION) Scene.AUTO else photo.scene)
+        else photo.copy(segmentSeconds=0,scene=if(photo.scene==Scene.MOTION) Scene.AUTO else photo.scene,statusPreset=if(photo.statusPreset==StatusPreset.SMOOTH) StatusPreset.DETAIL else photo.statusPreset)
 }
 fun profileDescription(profile: Profile?, isVideo: Boolean): String =
     if(profile==null) {
@@ -29,7 +31,9 @@ fun profileDescription(profile: Profile?, isVideo: Boolean): String =
 data class Segment(val startMs: Long, val endMs: Long)
 data class QualityPlan(
     val dimensions: Dimensions, val bitrate: Int, val jpeg: Int,
-    val copyOriginal: Boolean, val scene: Scene, val toneMap: Boolean
+    val copyOriginal: Boolean, val scene: Scene, val toneMap: Boolean,
+    val frameCap: Int = 0, val audioBitrate: Int = 0, val keyframeSeconds: Float = 0f,
+    val videoTargetBytes: Long = 0, val jpegTargetBytes: Long = 0, val minJpeg: Int = 82
 )
 
 fun splitSegments(durationMs: Long, seconds: Int): List<Segment> {
@@ -43,13 +47,14 @@ fun splitSegments(durationMs: Long, seconds: Int): List<Segment> {
     }.map { start -> Segment(start,start + minOf(step,durationMs-start)) }.toList()
 }
 
-fun planQuality(source: MediaFacts, options: QualityOptions): QualityPlan {
+fun planQuality(source: MediaFacts, options: QualityOptions, segmentDurationMs: Long? = null): QualityPlan {
     require(source.width >= 2 && source.height >= 2)
     val scene = if(options.scene != Scene.AUTO) options.scene else when {
         source.motion >= 0.09 -> Scene.MOTION
         source.edge >= 0.12 && source.motion < 0.025 -> Scene.TEXT
         else -> Scene.DETAIL
     }
+    if(options.statusPreset!=null) return adaptivePlan(source,options,scene,segmentDurationMs)
     val maxEdge = options.profile?.maxEdge ?: 1920
     val dims = if(options.portrait) {
         if(maxEdge <= 1280) Dimensions(720,1280) else Dimensions(1080,1920)

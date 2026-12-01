@@ -1,0 +1,75 @@
+package com.statuslab.app
+
+import kotlin.math.*
+
+const val STATUS_PROFILE_VERSION = "2026-12-01.1"
+enum class StatusPreset(val label:String) {
+    AUTO("Адаптивный"), COMPAT("Совместимость"), DETAIL("Детализация"), SMOOTH("Плавность");
+}
+fun labPresets(video:Boolean):List<StatusPreset> =
+    if(video) listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.SMOOTH) else listOf(StatusPreset.COMPAT,StatusPreset.DETAIL,StatusPreset.AUTO)
+
+fun videoBudget(targetMb:Int,durationMs:Long,audioBitrate:Int):Int {
+    require(targetMb in 1..100 && durationMs>0 && audioBitrate>=0)
+    return (targetMb*8_000_000.0*0.95/(durationMs/1000.0)-audioBitrate).coerceIn(0.0,Int.MAX_VALUE.toDouble()).toInt()
+}
+
+fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDurationMs:Long?):QualityPlan {
+    val preset=requireNotNull(options.statusPreset)
+    if(!source.video) {
+        val maxEdge=if(preset==StatusPreset.COMPAT) 1280 else 1920
+        val dims=if(options.portrait) if(maxEdge==1280) Dimensions(720,1280) else Dimensions(1080,1920) else fitDimensions(source.width,source.height,maxEdge)
+        val jpeg=when(preset) {
+            StatusPreset.COMPAT->if(scene==Scene.TEXT) 90 else 86
+            StatusPreset.DETAIL,StatusPreset.SMOOTH->if(scene==Scene.TEXT) 95 else 93
+            StatusPreset.AUTO->if(scene==Scene.TEXT) 94 else if(source.edge>0.08) 92 else 89
+        }
+        val target=when(preset) { StatusPreset.COMPAT->650_000L;StatusPreset.AUTO->1_000_000L;else->1_500_000L }
+        return QualityPlan(dims,0,jpeg,false,scene,false,jpegTargetBytes=target,minJpeg=if(scene==Scene.TEXT) 86 else 80)
+    }
+    val audio=if(source.audioCodec==null) 0 else if(preset==StatusPreset.COMPAT) 96_000 else 128_000
+    val desiredCap=if(preset==StatusPreset.SMOOTH) 60 else 30
+    val cap=if(source.fps>0) minOf(source.fps,desiredCap) else desiredCap
+    val duration=segmentDurationMs ?: if(options.segmentSeconds>0) minOf(source.durationMs,options.segmentSeconds*1000L) else source.durationMs
+    val budget=videoBudget(options.targetMb.coerceIn(5,30),duration.coerceAtLeast(1),audio)
+    val limit=when(preset) { StatusPreset.COMPAT->1_800_000;StatusPreset.DETAIL->3_500_000;StatusPreset.SMOOTH->4_500_000;StatusPreset.AUTO->if(scene==Scene.MOTION) 3_500_000 else 3_000_000 }
+    var edge=if(preset==StatusPreset.COMPAT || budget<1_900_000) 1280 else 1920
+    if(budget<700_000) edge=854
+    if(budget<350_000) edge=640
+    val dims=if(options.portrait) when(edge) {1920->Dimensions(1080,1920);1280->Dimensions(720,1280);854->Dimensions(480,854);else->Dimensions(360,640)} else fitDimensions(source.width,source.height,edge)
+    val pixelRate=when(scene) {Scene.MOTION->0.10;Scene.TEXT->0.075;else->0.07}
+    val contentRate=(dims.width.toDouble()*dims.height*cap*pixelRate).roundToInt().coerceAtLeast(120_000)
+    val sourceRate=source.bitrate.takeIf { it>0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: Int.MAX_VALUE
+    val bitrate=minOf(limit,budget,contentRate,sourceRate).coerceAtLeast(120_000)
+    return QualityPlan(dims,bitrate,0,false,scene,source.hdr,cap,audio,2f,options.targetMb.coerceIn(5,30)*1_000_000L)
+}
+fun retryForSize(plan:QualityPlan,actualBytes:Long,targetBytes:Long):QualityPlan {
+    require(actualBytes>0 && targetBytes>0)
+    val next=(plan.bitrate*targetBytes.toDouble()/actualBytes*0.90).roundToInt().coerceAtLeast(120_000)
+    return plan.copy(bitrate=minOf(plan.bitrate,next),copyOriginal=false)
+}
+
+data class LumaMetrics(val ssim:Double,val psnr:Double)
+fun compareLuma(a:IntArray,b:IntArray,width:Int,height:Int):LumaMetrics {
+    require(width>0 && height>0 && width.toLong()*height==a.size.toLong() && a.size==b.size)
+    val c1=6.5025;val c2=58.5225
+    var error=0.0;var score=0.0;var windows=0
+    for(y0 in 0 until height step 8) for(x0 in 0 until width step 8) {
+        var sa=0.0;var sb=0.0;var aa=0.0;var bb=0.0;var ab=0.0;var n=0
+        for(y in y0 until minOf(y0+8,height)) for(x in x0 until minOf(x0+8,width)) {
+            val i=y*width+x;val x1=a[i].toDouble();val x2=b[i].toDouble()
+            sa+=x1;sb+=x2;aa+=x1*x1;bb+=x2*x2;ab+=x1*x2;error+=(x1-x2)*(x1-x2);n++
+        }
+        val ma=sa/n;val mb=sb/n
+        val va=(aa/n-ma*ma).coerceAtLeast(0.0);val vb=(bb/n-mb*mb).coerceAtLeast(0.0);val cov=ab/n-ma*mb
+        score+=(2*ma*mb+c1)*(2*cov+c2)/((ma*ma+mb*mb+c1)*(va+vb+c2));windows++
+    }
+    val mse=error/a.size
+    return LumaMetrics((score/windows).coerceIn(-1.0,1.0),if(mse==0.0) Double.POSITIVE_INFINITY else 10*log10(255.0*255/mse))
+}
+data class TrialScore(val preset:StatusPreset,val ssim:Double,val psnr:Double,val receivedBytes:Long)
+fun bestTrial(scores:List<TrialScore>):TrialScore? {
+    val distinct=scores.filter { it.ssim.isFinite() && it.ssim in -1.0..1.0 && !it.psnr.isNaN() && it.receivedBytes>0 }.groupBy { it.preset }.values.map { it.last() }
+    if(distinct.size<2) return null
+    return distinct.sortedWith(compareByDescending<TrialScore>{it.ssim}.thenByDescending{it.psnr}.thenBy{it.receivedBytes}).first()
+}

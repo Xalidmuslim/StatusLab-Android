@@ -17,6 +17,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.GaussianBlur
+import androidx.media3.effect.FrameDropEffect
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.audio.AudioProcessor
+import java.nio.ByteBuffer
 import androidx.media3.effect.GlEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.*
@@ -31,14 +35,17 @@ import kotlin.math.roundToInt
 data class StudioInput(val uri: Uri,val facts: MediaFacts,val bytes: Long?)
 data class StudioOutput(
     val file: File,val mime: String,val facts: MediaFacts,
-    val copied: Boolean,val fallback: Boolean,val original: Uri
+    val copied: Boolean,val fallback: Boolean,val original: Uri,
+    val trial: TrialTag? = null,val requestedPlan: QualityPlan? = null,val targetExceeded:Boolean = false
 )
-data class StudioRequest(val files: List<Uri>,val settings: MediaQualitySettings)
+data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION)
+data class LabRequest(val session:String,val whatsappVersion:String,val route:String)
+data class StudioRequest(val files: List<Uri>,val settings: MediaQualitySettings,val lab:LabRequest?=null)
 
 private fun mimeOfFile(file: File) = if(file.extension.equals("mp4",true)) "video/mp4" else "image/jpeg"
 fun studioExports(context: Context): File = File(context.cacheDir,"exports").apply { check(isDirectory || mkdirs()) }
 
-fun thumb(context: Context, uri: Uri, video: Boolean, edge: Int = 640, timeUs: Long = 0): Bitmap? =
+fun thumb(context: Context, uri: Uri, video: Boolean, edge: Int = 640, timeUs: Long = 0, exactFrame:Boolean=false): Bitmap? =
     runCatching {
         if(video) {
             val r=MediaMetadataRetriever()
@@ -48,7 +55,7 @@ fun thumb(context: Context, uri: Uri, video: Boolean, edge: Int = 640, timeUs: L
                 val h=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 640
                 val rotation=r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
                 val dims=fitDimensions(if(rotation%180!=0) h else w,if(rotation%180!=0) w else h,edge)
-                r.getScaledFrameAtTime(timeUs,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,dims.width,dims.height)
+                r.getScaledFrameAtTime(timeUs,if(exactFrame) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC,dims.width,dims.height)
             } finally { r.release() }
         } else ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,uri)) { d,info,_ ->
             val s=minOf(1.0,edge.toDouble()/maxOf(info.size.width,info.size.height))
@@ -73,12 +80,16 @@ private fun sceneStats(context: Context, uri: Uri, video: Boolean, durationMs: L
         val i=y*48+x
         edge+=abs(p[i]-p[i+1])+abs(p[i]-p[i+48])
     }
-    val b=if(video && durationMs>500) thumb(context,uri,true,160,minOf(durationMs/2,1500)*1000) else null
-    val motion=if(b!=null) {
-        val q=try { lumaSamples(b) } finally { b.recycle() }
-        p.indices.sumOf { abs(p[it]-q[it]) }.toDouble()/(p.size*255)
-    } else 0.0
-    return edge.toDouble()/(47*47*2*255) to motion
+    var last=p;var changes=0.0;var count=0
+    if(video && durationMs>500) {
+        for(fraction in listOf(0.15,0.35,0.65,0.85)) {
+            val b=thumb(context,uri,true,160,(durationMs*fraction*1000).toLong(),true) ?: continue
+            val q=try { lumaSamples(b) } finally { b.recycle() }
+            changes+=last.indices.sumOf { abs(last[it]-q[it]) }.toDouble()/(last.size*255)
+            last=q;count++
+        }
+    }
+    return edge.toDouble()/(47*47*2*255) to (if(count>0) changes/count else 0.0)
 }
 private fun trackInfo(context: Context, uri: Uri): List<MediaFormat> {
     val extractor=MediaExtractor()
@@ -161,6 +172,14 @@ private suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boolea
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
+private class ForceAudioEncode:BaseAudioProcessor() {
+    override fun onConfigure(inputAudioFormat:AudioProcessor.AudioFormat)=inputAudioFormat
+    override fun queueInput(inputBuffer:ByteBuffer) {
+        val output=replaceOutputBuffer(inputBuffer.remaining())
+        output.put(inputBuffer);output.flip()
+    }
+}
+@androidx.annotation.OptIn(UnstableApi::class)
 class StudioEngine(private val context: Context) {
     private suspend fun photo(input: StudioInput, options: QualityOptions, plan: QualityPlan, file: File) = withContext(Dispatchers.IO) {
         val source=ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver,input.uri)) { decoder,info,_ ->
@@ -179,7 +198,13 @@ class StudioEngine(private val context: Context) {
                 val sw=source.width*scale; val sh=source.height*scale
                 canvas.drawBitmap(source,null,RectF((w-sw)/2,(h-sh)/2,(w+sw)/2,(h+sh)/2),Paint(Paint.FILTER_BITMAP_FLAG))
                 improvePhoto(out,options.denoise,options.enhance)
-                file.outputStream().use { check(out.compress(Bitmap.CompressFormat.JPEG,plan.jpeg,it)) }
+                var quality=plan.jpeg
+                do {
+                    currentCoroutineContext().ensureActive()
+                    file.outputStream().use { check(out.compress(Bitmap.CompressFormat.JPEG,quality,it)) }
+                    if(plan.jpegTargetBytes<=0 || file.length()<=plan.jpegTargetBytes || quality<=plan.minJpeg) break
+                    quality=maxOf(plan.minJpeg,quality-3)
+                } while(true)
             } finally { out.recycle() }
         } finally { source.recycle() }
     }
@@ -200,11 +225,18 @@ class StudioEngine(private val context: Context) {
                 val forceEncoding=GlEffect { c,hdr -> presentation.toGlShaderProgram(c,hdr) }
                 val effects=mutableListOf<androidx.media3.common.Effect>(forceEncoding)
                 if(options.denoise) effects.add(GaussianBlur(0.6f))
-                val edited=EditedMediaItem.Builder(item).setEffects(Effects(emptyList(),effects)).build()
+                if(plan.frameCap>0 && (input.facts.fps<=0 || input.facts.fps>plan.frameCap)) effects.add(FrameDropEffect.createDefaultFrameDropEffect(plan.frameCap.toFloat()))
+                val audioEffects=if(plan.audioBitrate>0) listOf<AudioProcessor>(ForceAudioEncode()) else emptyList()
+                val edited=EditedMediaItem.Builder(item).setEffects(Effects(audioEffects,effects)).build()
                 val composition=Composition.Builder(EditedMediaItemSequence.Builder(edited).build()).apply {
                     if(plan.toneMap) setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
                 }.build()
-                val encoder=DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(plan.bitrate).build()).build()
+                val videoSettings=VideoEncoderSettings.Builder().setBitrate(plan.bitrate).apply {
+                    if(plan.keyframeSeconds>0) setiFrameIntervalSeconds(plan.keyframeSeconds)
+                }.build()
+                val encoder=DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(videoSettings).apply {
+                    if(plan.audioBitrate>0) setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(plan.audioBitrate).build())
+                }.build()
                 val t=Transformer.Builder(context).setVideoMimeType(MimeTypes.VIDEO_H264).setAudioMimeType(MimeTypes.AUDIO_AAC).setEncoderFactory(encoder).addListener(object: Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) { if(continuation.isActive) continuation.resume(Unit) }
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) { if(continuation.isActive) continuation.resumeWithException(exportException) }
@@ -220,25 +252,34 @@ class StudioEngine(private val context: Context) {
         require(request.files.isNotEmpty() && request.files.size<=20)
         val directory=withContext(Dispatchers.IO) { studioExports(context) }
         var totalParts=0
-        request.files.forEachIndexed { index,uri ->
+        require(request.lab==null || request.files.size==1)
+        val jobs=if(request.lab!=null) {
+            val uri=request.files.single()
+            val source=withContext(Dispatchers.IO) { inspectStudio(context,uri) }
+            require(!source.facts.video || source.facts.durationMs<=60_000) { "Для лаборатории выберите видео до 60 секунд" }
+            labPresets(source.facts.video).map { preset -> Triple(uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route)) }
+        } else request.files.map { Triple(it,null,null) }
+        jobs.forEachIndexed { index,job ->
+            val (uri,overrideOptions,trial)=job
             currentCoroutineContext().ensureActive()
             try {
-                status("Файл ${index+1} из ${request.files.size} · анализ",-1)
+                status("Файл ${index+1} из ${jobs.size} · анализ",-1)
                 val input=withContext(Dispatchers.IO) { inspectStudio(context,uri) }
-                val options=request.settings.forMedia(input.facts.video)
-                val plan=planQuality(input.facts,options)
+                val options=overrideOptions ?: request.settings.forMedia(input.facts.video)
                 val segments=if(input.facts.video) splitSegments(input.facts.durationMs,options.segmentSeconds) else listOf(Segment(0,0))
                 check(totalParts+segments.size<=500) { "Лимит очереди: 500 выходных файлов" }
                 totalParts+=segments.size
                 segments.forEachIndexed { part,segment ->
                     currentCoroutineContext().ensureActive()
+                    val plan=planQuality(input.facts,options,if(input.facts.video) segment.endMs-segment.startMs else null)
+                    var actualPlan=plan
                     val file=File(directory,"SL_"+System.currentTimeMillis()+"_"+UUID.randomUUID().toString().take(8)+(if(input.facts.video) ".mp4" else ".jpg"))
                     val mime=mimeOfFile(file)
                     var copied=false;var fallback=false;var complete=false
                     try {
                         val estimate=if(plan.copyOriginal) input.bytes ?: 128_000_000 else if(input.facts.video) ((segment.endMs-segment.startMs)*(plan.bitrate.toLong()+192_000)/8000L).coerceAtLeast(8_000_000) else 32_000_000L
                         check(StatFs(directory.path).availableBytes>estimate+64_000_000L) { "Недостаточно свободного места" }
-                        val label="Файл ${index+1}/${request.files.size} · часть ${part+1}/${segments.size}"
+                        val label=if(trial!=null) "Lab · ${trial.preset.label}" else "Файл ${index+1}/${jobs.size} · часть ${part+1}/${segments.size}"
                         status(label,-1)
                         if(plan.copyOriginal) { copyStream(context,input.uri,file);copied=true }
                         else if(!input.facts.video) photo(input,options,plan,file)
@@ -248,14 +289,31 @@ class StudioEngine(private val context: Context) {
                             catch(e:ExportException) {
                                 file.delete();fallback=true
                                 val safe=fallbackPlan(plan)
+                                actualPlan=safe
                                 video(input,options.copy(denoise=false),safe,segment,file) { status("$label · резервный режим",it) }
+                            }
+                            if(actualPlan.videoTargetBytes>0 && file.length()>actualPlan.videoTargetBytes) {
+                                val next=retryForSize(actualPlan,file.length(),actualPlan.videoTargetBytes)
+                                if(next.bitrate<actualPlan.bitrate) {
+                                    val alternative=File(directory,"retry_"+UUID.randomUUID()+".mp4")
+                                    try {
+                                        video(input,if(fallback) options.copy(denoise=false) else options,next,segment,alternative) { status("$label · коррекция размера",it) }
+                                        if(alternative.length() in 1 until file.length()) {
+                                            check(alternative.renameTo(file)) { "Не удалось заменить экспорт" }
+                                            actualPlan=next
+                                        }
+                                    } catch(ex:CancellationException) { throw ex }
+                                      catch(_:ExportException) { /* Сохраняем первый исправный экспорт. */ }
+                                    finally { alternative.delete() }
+                                }
                             }
                         }
                         val facts=withContext(Dispatchers.IO) {
                             check(file.isFile && file.length()>0)
                             inspectStudio(context,Uri.fromFile(file),mime,false).facts
                         }
-                        output(StudioOutput(file,mime,facts,copied,fallback,input.uri));complete=true
+                        val target=if(input.facts.video) actualPlan.videoTargetBytes else actualPlan.jpegTargetBytes
+                        output(StudioOutput(file,mime,facts,copied,fallback,input.uri,trial,actualPlan,target>0 && file.length()>target));complete=true
                     } finally { if(!complete) file.delete() }
                 }
             } catch(e:CancellationException) { throw e }
