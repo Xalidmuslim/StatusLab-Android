@@ -19,13 +19,19 @@ import kotlin.math.roundToInt
 internal fun PhotoEditorPanel(input:StudioInput?,options:QualityOptions,enabled:Boolean,onChange:(QualityOptions)->Unit) {
     val context=LocalContext.current
     val plan=remember(input,options) { input?.let { planQuality(it.facts,options) } }
-    // Render a low-resolution preview with the same layout ratios as the export.
-    val frame by produceState<Bitmap?>(null,input?.uri,options.photoFill,options.photoBackground,options.photoColor,options.photoX,options.photoY,plan?.dimensions) {
+    // Decode once per source. Coalesce slider changes before rendering to
+    // avoid repeated disk I/O and allocations while dragging.
+    val cachedSource by produceState<Bitmap?>(null,input?.uri) {
+        value=null
+        val uri=input?.uri ?: return@produceState
+        value=withContext(Dispatchers.IO) { thumb(context,uri,false,640) }
+    }
+    val frame by produceState<Bitmap?>(null,input?.uri,cachedSource,options.photoFill,options.photoBackground,options.photoColor,options.photoX,options.photoY,plan?.dimensions) {
         val src=input ?: return@produceState
         val dims=plan?.dimensions ?: return@produceState
-        value=withContext(Dispatchers.IO) {
-            val source=thumb(context,src.uri,false,640) ?: return@withContext null
-            try {
+        val source=cachedSource ?: run { value=null;return@produceState }
+        delay(100)
+        value=withContext(Dispatchers.Default) {
                 val ratio=320f/dims.height
                 val w=(dims.width*ratio).roundToInt().coerceAtLeast(1)
                 val h=320
@@ -38,7 +44,6 @@ internal fun PhotoEditorPanel(input:StudioInput?,options:QualityOptions,enabled:
                     (src.facts.height*decoded*ratio).roundToInt().coerceAtLeast(1),true)
                 try { drawPhotoCanvas(Canvas(out),scaled,w,h,options);out }
                 finally { if(scaled!==source) scaled.recycle() }
-            } finally { source.recycle() }
         }
     }
     Text("Композиция фото 9:16",style=MaterialTheme.typography.titleMedium)

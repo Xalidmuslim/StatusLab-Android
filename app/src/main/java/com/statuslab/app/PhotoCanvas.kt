@@ -7,7 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import kotlin.math.roundToInt
 
-internal fun drawPhotoCanvas(canvas:Canvas,source:Bitmap,w:Int,h:Int,options:QualityOptions,preview:Boolean=false) {
+internal fun drawPhotoCanvas(canvas:Canvas,source:Bitmap,w:Int,h:Int,options:QualityOptions) {
     val background=if(options.portrait) options.photoBackground else PhotoBackground.WHITE
     canvas.drawColor(if(background==PhotoBackground.CUSTOM) options.photoColor or 0xff000000.toInt() else background.argb)
     val paint=Paint(Paint.FILTER_BITMAP_FLAG)
@@ -20,7 +20,7 @@ internal fun drawPhotoCanvas(canvas:Canvas,source:Bitmap,w:Int,h:Int,options:Qua
             canvas.drawBitmap(small,null,RectF(a.left,a.top,a.right,a.bottom),paint)
         } finally { if(small!==source) small.recycle() }
     }
-    val a=photoPlacement(source.width,source.height,w,h,options.portrait && (options.photoFill || preview),
+    val a=photoPlacement(source.width,source.height,w,h,options.portrait && options.photoFill,
         if(options.portrait) options.photoX else 0.5f,if(options.portrait) options.photoY else 0.5f)
     canvas.drawBitmap(source,null,RectF(a.left,a.top,a.right,a.bottom),paint)
 }

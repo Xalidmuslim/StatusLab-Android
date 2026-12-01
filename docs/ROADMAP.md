@@ -36,3 +36,6 @@ Photo 9:16 fit/fill with horizontal/vertical position, local preview, white/blac
 
 ## 0.7.0-alpha second slice
 Added optional two-decoder video comparison with shared playback controls, original segment offset, muted original and periodic drift correction. Not frame-accurate; physical-device verification required. Added 720px normalized reference edge-loss map for matching photo compositions (not OCR). Finalized non-lab exports retain original URI/settings/segment metadata via atomic private sidecar, expire with export history, and can reopen original settings or compare after process death if read grant remains. Old exports remain readable but lack metadata; named projects retain source/settings only and do not yet group outputs. No measured FPS or battery claims.
+
+## Performance preparation
+The portrait preview now decodes a bounded thumbnail once per source and coalesces slider changes (100ms); preview composition runs on a worker dispatcher. Added ci/device-profile.sh for an explicitly authorized physical device: collects gfxinfo frame timings, memory, battery, thermal state and display information before/after a manual interaction. This is a measurement procedure, not measurement results; 120 FPS and actual performance gains are not established. Separate Perfetto tracing is required for video surface timing and peak memory.
