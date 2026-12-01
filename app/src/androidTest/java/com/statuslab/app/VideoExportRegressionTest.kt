@@ -28,7 +28,7 @@ class VideoExportRegressionTest {
             withContext(Dispatchers.Main) {
                 StudioEngine(context).process(StudioRequest(listOf(uri),MediaQualitySettings(video=options)),{ _,_-> },{ outputs.add(it) },{ failures.add(it) })
             }
-            assertTrue(failures.joinToString(),failures.isEmpty())
+            assertTrue("Completed ${outputs.map { it.sourceSegment }}; ${failures.joinToString()}",failures.isEmpty())
             assertTrue(outputs.isNotEmpty())
             outputs.forEach {
                 assertTrue(it.file.length()>0)
@@ -58,6 +58,7 @@ class VideoExportRegressionTest {
     @Test fun h264Aac60FpsIsActuallyExportedAndSplitAt30Fps() = runBlocking {
         export("h264_60_aac.mp4",QualityOptions(statusPreset=StatusPreset.COMPAT,segmentSeconds=1)) { source,outputs ->
             val segments=splitSegments(source.facts.durationMs,1)
+            assertEquals("The generated 2-second video has two visual segments",2,segments.size)
             assertEquals(segments.size,outputs.size)
             assertEquals(segments,outputs.map { it.sourceSegment })
             outputs.forEachIndexed { index,out ->
