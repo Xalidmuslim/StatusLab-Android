@@ -52,4 +52,14 @@ class UltraQualityTest {
     @Test fun sha256KnownVector() {
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",sha256Stream("abc".byteInputStream()))
     }
+
+    @Test fun smartCopyPreservesCompatibleTrackParameters() {
+        val options=selectStatusPreset(QualityOptions(portrait=true,denoise=true,segmentSeconds=90),StatusPreset.SMART_COPY,true)
+        assertFalse(options.portrait);assertFalse(options.denoise);assertEquals(90,options.segmentSeconds)
+        val p=planQuality(video,options,30000)
+        assertTrue(p.smartCopy);assertFalse(p.copyOriginal);assertEquals(Dimensions(1080,1920),p.dimensions)
+        assertEquals(0,p.frameCap);assertEquals(0L,p.videoTargetBytes)
+        assertTrue(smartCopyEligible(video));assertFalse(smartCopyEligible(video.copy(hdr=true)))
+        assertFalse(smartCopyEligible(video.copy(videoCodec="video/hevc")))
+    }
 }

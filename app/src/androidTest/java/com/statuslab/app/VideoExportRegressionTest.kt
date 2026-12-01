@@ -93,6 +93,18 @@ class VideoExportRegressionTest {
         Unit
     }
 
+    @Test fun smartCopyRemuxesCompatibleWholeVideo() = runBlocking {
+        export("h264_60_aac.mp4",QualityOptions(statusPreset=StatusPreset.SMART_COPY)) { source,outputs ->
+            val out=outputs.single()
+            assertFalse(out.fallback)
+            assertEquals("TRANSMUXED",out.videoConversion)
+            assertEquals(source.facts.width,out.facts.width)
+            assertEquals(source.facts.height,out.facts.height)
+            assertTrue(measuredFrameRate(out.file) in 55.0..61.0)
+        }
+        Unit
+    }
+
     private fun supportsHevc(hdr:Boolean):Boolean =
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
             !codec.isEncoder && codec.supportedTypes.any { it.equals("video/hevc",true) } &&
