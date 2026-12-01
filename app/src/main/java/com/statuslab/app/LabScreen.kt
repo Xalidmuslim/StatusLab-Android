@@ -20,6 +20,8 @@ internal class LabUiState {
     var version by mutableStateOf("")
     var route by mutableStateOf("Прямой статус")
     var expanded by mutableStateOf(false)
+    var receiver by mutableStateOf("")
+    var content by mutableStateOf("")
     var measurements by mutableStateOf<Map<String,LabMeasurement>>(emptyMap())
     var pending by mutableStateOf<StudioOutput?>(null)
     var pendingControl by mutableStateOf<StudioOutput?>(null)
@@ -40,6 +42,9 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
     val context=LocalContext.current;val scope=rememberCoroutineScope()
     val state=StudioState
     val tick=studioTick()
+    val historyStore=remember { LabHistory(context) }
+    var journal by remember { mutableStateOf<List<LabHistoryEntry>>(emptyList()) }
+    LaunchedEffect(historyStore) { journal=withContext(Dispatchers.IO) { historyStore.read() } }
     val originalPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null && !state.busy && !lab.measuring) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -51,7 +56,13 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
         if(uri!=null && out!=null && !lab.measuring && !state.busy) {
             lab.measuring=true;lab.error="";lab.saved=""
             scope.launch {
-                try { lab.measurements=lab.measurements+(out.file.name to measureTrial(context,out,uri)) }
+                try {
+                    val m=measureTrial(context,out,uri)
+                    lab.measurements=lab.measurements+(out.file.name to m)
+                    val persisted=withContext(Dispatchers.IO) { historyStore.save(historyTrial(out,m)) }
+                    if(!persisted) lab.error="Измерение выполнено, но не удалось записать журнал"
+                    journal=withContext(Dispatchers.IO) { historyStore.read() }
+                }
                 catch(e:CancellationException) { throw e }
                 catch(e:Exception) { lab.error=e.localizedMessage ?: "Не удалось сравнить файл" }
                 finally { lab.measuring=false }
@@ -63,7 +74,12 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
         if(uri!=null && out!=null && !lab.measuring && !state.busy) {
             lab.measuring=true;lab.error="";lab.saved="";lab.control=null
             scope.launch {
-                try { lab.control=measureControl(context,out,uri) }
+                try {
+                    val m=measureControl(context,out,uri);lab.control=m
+                    val persisted=withContext(Dispatchers.IO) { historyStore.save(historyControl(out,m)) }
+                    if(!persisted) lab.error="Контроль измерен, но журнал не записан"
+                    journal=withContext(Dispatchers.IO) { historyStore.read() }
+                }
                 catch(e:CancellationException) { throw e }
                 catch(e:Exception) { lab.error=e.localizedMessage ?: "Не удалось сравнить контроль" }
                 finally { lab.measuring=false }
@@ -79,6 +95,8 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                 Text("1. Создайте варианты и опубликуйте также исходник без обработки.\n2. Используйте один способ и одну пару устройств для всех статусов.\n3. Импортируйте полученные файлы со второго телефона без пересжатия.",style=MaterialTheme.typography.bodyMedium)
                 Text("Нужен оригинал фото или видео до 90 секунд. Не добавляйте надписи, обрезку или эффекты в WhatsApp.",style=MaterialTheme.typography.bodySmall)
                 OutlinedTextField(value=lab.version,onValueChange={lab.version=it.take(40)},enabled=ready,label={Text("Версия WhatsApp")},placeholder={Text("Укажите версию из настроек")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(value=lab.receiver,onValueChange={lab.receiver=it.take(60)},enabled=ready,label={Text("Модель второго устройства (необязательно)")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(value=lab.content,onValueChange={lab.content=it.take(60)},enabled=ready,label={Text("Тип исходника: реклама, фото, движение…")},singleLine=true,modifier=Modifier.fillMaxWidth())
                 Text("Способ публикации",style=MaterialTheme.typography.titleMedium)
                 listOf("Прямой статус","Из чата в статус","HD-чат → статус").forEach { route ->
                     FilterChip(selected=lab.route==route,enabled=ready,onClick={tick();lab.route=route},label={Text(route)})
@@ -91,7 +109,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                 Button(enabled=ready && lab.original!=null && lab.version.trim().isNotBlank(),onClick={
                     val original=lab.original ?: return@Button
                     lab.measurements=emptyMap();lab.control=null;lab.error="";lab.saved=""
-                    val request=LabRequest(UUID.randomUUID().toString(),lab.version.trim(),lab.route,lab.expanded)
+                    val request=LabRequest(UUID.randomUUID().toString(),lab.version.trim(),lab.route,lab.expanded,lab.receiver.trim(),lab.content.trim())
                     state.start(context,StudioRequest(listOf(original),MediaQualitySettings(),request))
                 },modifier=Modifier.fillMaxWidth()) { Text(if(lab.expanded) "Создать 5 тестовых вариантов" else "Создать 3 тестовых варианта") }
                 Text("Профили: фото $PHOTO_PROFILE_VERSION · видео $STATUS_PROFILE_VERSION. Настройки экспериментальные, не спецификация WhatsApp.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -182,5 +200,11 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
             },style=MaterialTheme.typography.bodySmall)
         }
         if(lab.saved.isNotBlank()) Text(lab.saved,color=MaterialTheme.colorScheme.primary)
+        LabHistoryPanel(journal,ready,onClear={
+            scope.launch {
+                if(withContext(Dispatchers.IO) { historyStore.clear() }) journal=emptyList()
+                else lab.error="Не удалось очистить журнал"
+            }
+        })
     }
 }

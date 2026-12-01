@@ -41,8 +41,8 @@ data class StudioOutput(
     val sourceSegment:Segment?=null,val sourceBytes:Long?=null,
     val warnings:List<String> = emptyList(),val videoConversion:String?=null
 )
-data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION)
-data class LabRequest(val session:String,val whatsappVersion:String,val route:String,val expanded:Boolean=false)
+data class TrialTag(val session:String,val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String=STATUS_PROFILE_VERSION,val receiver:String="",val content:String="")
+data class LabRequest(val session:String,val whatsappVersion:String,val route:String,val expanded:Boolean=false,val receiver:String="",val content:String="")
 data class StudioRequest(val files: List<Uri>,val settings: MediaQualitySettings,val lab:LabRequest?=null)
 
 private fun mimeOfFile(file: File) = exportMime(file.extension)
@@ -306,7 +306,7 @@ class StudioEngine(private val context: Context) {
         val labInput=if(request.lab!=null) withContext(Dispatchers.IO) { inspectStudio(context,request.files.single()) } else null
         val jobs=if(request.lab!=null && labInput!=null) {
             require(!labInput.facts.video || labInput.facts.durationMs<=90_000) { "Для лаборатории выберите видео до 90 секунд" }
-            labPresets(labInput.facts.video,request.lab.expanded).map { preset -> Triple(labInput.uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route,profileVersionFor(labInput.facts.video))) }
+            labPresets(labInput.facts.video,request.lab.expanded).map { preset -> Triple(labInput.uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route,profileVersionFor(labInput.facts.video),request.lab.receiver,request.lab.content)) }
         } else request.files.map { Triple(it,null,null) }
         jobs.forEachIndexed { index,job ->
             val (uri,overrideOptions,trial)=job

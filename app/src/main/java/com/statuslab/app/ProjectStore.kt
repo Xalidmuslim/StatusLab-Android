@@ -54,14 +54,14 @@ internal class ProjectStore(private val preferences:SharedPreferences) {
     }
     fun markInterrupted(request:StudioRequest):Boolean {
         val j=encode(request.files,request.settings)
-        request.lab?.let { j.put("lab",JSONObject().put("session",it.session).put("version",it.whatsappVersion).put("route",it.route).put("expanded",it.expanded)) }
+        request.lab?.let { j.put("lab",JSONObject().put("session",it.session).put("version",it.whatsappVersion).put("route",it.route).put("expanded",it.expanded).put("receiver",it.receiver).put("content",it.content)) }
         return preferences.edit().putString("interrupted",j.toString()).commit()
     }
     fun interrupted():StudioRequest?=runCatching {
         val j=JSONObject(preferences.getString("interrupted",null) ?: return null)
         val p=decode(j)
         if(p.files.isEmpty()) return null
-        val lab=j.optJSONObject("lab")?.let { LabRequest(it.getString("session"),it.getString("version"),it.getString("route"),it.optBoolean("expanded",false)) }
+        val lab=j.optJSONObject("lab")?.let { LabRequest(it.getString("session"),it.getString("version"),it.getString("route"),it.optBoolean("expanded",false),it.optString("receiver").take(60),it.optString("content").take(60)) }
         StudioRequest(p.files,p.settings,lab)
     }.getOrNull()
     fun clearInterrupted() { preferences.edit().remove("interrupted").commit() }

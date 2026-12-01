@@ -48,3 +48,6 @@ Separate original JPEG/PNG/MP4 byte-copy mode verified by SHA-256 (no edits/spli
 
 ## Smart Copy / Cut
 For compatible SDR AVC/AAC MP4, a separate native Media3 path without effects or forced encoder configuration attempts transmuxing. For segments, enable Media3 1.8.0 experimental trim optimization. Actual ExportResult track conversion reported as TRANSMUXED/PARTIAL/TRANSCODED/UNKNOWN, not assumed lossless. Compatibility is restricted to MP4/SDR/AVC/AAC; other media need normal transcode or Original. Fallback preserves explicit warning. Whole-file remux and PNG/original export integration tests added. Experimental trim behavior still requires device tests; no generic guarantee of exact keyframe cuts or bit identity. Original mode is the only file-level byte copy.
+
+## Experiment journal
+Up to 100 local measurements, keyed by session + variant, with sender model, optional receiver model and content label, WhatsApp version, route, profile version, dimensions, metadata FPS, byte count, SSIM, PSNR, color/edge metrics and SHA-256 equality flags. No URI, media or raw hash retained in the journal. Measurements survive process death; a repeated import of the same variant updates its entry. This is recorded evidence, not an automatic universal profile selector. User may clear the journal explicitly.
