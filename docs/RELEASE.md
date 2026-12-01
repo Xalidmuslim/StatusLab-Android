@@ -12,3 +12,5 @@ Do not publish a debug APK as a production release. The owner must create and se
 - Record thermal state, battery and memory before/after; do not claim 120 FPS without device measurements.
 
 MobSF is a local runner static scan of the unsigned release APK (expected signing-related findings); source and runtime advisory scan coverage are limited. Review all findings and rerun static scan of the signed final APK before public distribution.
+
+First OSV run scanned 104 resolved modules and identified `com.google.guava:guava:33.3.1-android` (GHSA-xxph-c9ww-hj94). A dependency constraint selects the patched 33.7.2-android or later; verify the new resolved graph and full regression. This is a dependency advisory, not proof the app has an exploitable deserialization path.
