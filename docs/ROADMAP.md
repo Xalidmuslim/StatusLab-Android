@@ -54,3 +54,6 @@ Up to 100 local measurements, keyed by session + variant, with sender model, opt
 
 ## Separate software encoder experiment harness
 Added offline FFmpeg candidate generation (Lanczos, libx264 CRF and two-pass, JPEG 4:4:4, PNG) and normalized SSIM/PSNR/SHA-256 comparison, optional VMAF when supported. Local generated fixture exercise succeeded; no libvmaf in local installation. CI uses synthetic media only. See docs/QUALITY_EXPERIMENTS.md. These techniques are not embedded into the APK; per-scene adaptation/stitching and real publication testing remain outstanding.
+
+## 0.9.0-alpha media source and comparison defaults
+All media input actions (photo/video/mixed, lab original/control/received, result received status) offer Gallery (Android Photo Picker) and Files (SAF). The gallery presents device media, not a forced Xiaomi-specific application; on unsupported Android versions the AndroidX contract may fall back to documents. No broad storage permission added. Existing grant persistence remains. Cancel retains the current selection. Detailed photo comparison is now the default, with existing memory-dependent limit (1920–5120px), true pixel enlargement and optional standard preview. Video comparison unchanged. New UI tests verify explicit choice/cancel and the detail default, in addition to previously verified red/blue pixels.

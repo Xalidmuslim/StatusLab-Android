@@ -149,7 +149,7 @@ private fun VideoPreview(uri:Uri) {
 @Composable
 internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long=0L,beforeLabel:String="Оригинал",afterLabel:String="Результат") {
     val context=LocalContext.current
-    var detailed by remember(before,after,video) { mutableStateOf(false) }
+    var detailed by remember(before,after,video) { mutableStateOf(!video) }
     var position by remember(before,after,video,beforeTimeUs) { mutableFloatStateOf(0.5f) }
     val edge=remember(video,detailed) {
         val manager=context.getSystemService(ActivityManager::class.java)
@@ -184,6 +184,7 @@ internal fun ComparePreview(before:Uri,after:Uri,video:Boolean,beforeTimeUs:Long
         CompareCanvas(a,b,video,edge,false,position,{position=it},beforeLabel,afterLabel)
         OutlinedButton(onClick={fullscreen=true},modifier=Modifier.fillMaxWidth()) { Text("На весь экран") }
         if(!video) {
+            Text(if(detailed) "Повышенная детализация включена" else "Обычный предпросмотр включён",style=MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick={detailed=!detailed},modifier=Modifier.fillMaxWidth()) { Text(if(detailed) "Обычный предпросмотр" else "Повышенная детализация") }
             Text("Декодировано: ${a.width} × ${a.height} / ${b.width} × ${b.height}",style=MaterialTheme.typography.bodySmall)
             info?.let { m ->
@@ -642,7 +643,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
     var published by remember { mutableStateOf<Uri?>(null) }
     var compareOutput by remember { mutableStateOf<StudioOutput?>(null) }
     val state=StudioState
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    val picker=rememberMediaSourcePicker(multiple=true) { uris ->
         if(!state.busy && uris.isNotEmpty()) {
             val next=uris.distinct().take(20)
             next.forEach { runCatching { context.contentResolver.takePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
@@ -650,7 +651,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
             selectedTypes=null;inspected=emptyList();selected=next;pageName=StudioPage.EDITOR.name;tab=0;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
         }
     }
-    val publishedPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { published=it }
+    val publishedPicker=rememberMediaSourcePicker { uris -> uris.firstOrNull()?.let { published=it } }
     val notificationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(selected) {
         inspected=emptyList();selectedTypes=null
@@ -726,7 +727,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                 when(visible) {
                     StudioPage.HOME.name -> {
                         item {
-                            StudioHomeProjects(!state.busy,{picker.launch(arrayOf("image/*"))},{picker.launch(arrayOf("video/*"))},{picker.launch(arrayOf("image/*","video/*"))})
+                            StudioHomeProjects(!state.busy,{picker(arrayOf("image/*"))},{picker(arrayOf("video/*"))},{picker(arrayOf("image/*","video/*"))})
                         }
                         item {
                             OutlinedCard(onClick={tick();pageName=StudioPage.LAB.name},modifier=Modifier.fillMaxWidth(),colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)) {
@@ -838,7 +839,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                             ComparePreview(out.original,Uri.fromFile(out.file),out.facts.video,comparisonTimeUs(out.sourceSegment,0L))
                                             if(out.facts.video) SyncedVideoCompare(out.original,Uri.fromFile(out.file),out.sourceSegment?.startMs ?: 0L)
                                             else DetailLossPanel(out.original,Uri.fromFile(out.file))
-                                            OutlinedButton(onClick={publishedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))}) { Text("Импортировать полученный статус") }
+                                            OutlinedButton(onClick={publishedPicker(arrayOf(if(out.facts.video) "video/*" else "image/*"))}) { Text("Импортировать полученный статус") }
                                             published?.let { uri ->
                                                 Text("Локальный экспорт / полученный файл")
                                                 ComparePreview(Uri.fromFile(out.file),uri,out.facts.video,beforeLabel="Экспорт",afterLabel="Статус")
@@ -951,7 +952,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                 Text("Конфиденциальность",style=MaterialTheme.typography.titleLarge)
                                 Text("Все файлы обрабатываются локально, без аккаунта и сервера.")
                                 Text("WhatsApp может дополнительно сжимать статусы. Smart Quality — экспериментальная эвристика, а не гарантия HD.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("StatusLab 0.8.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("StatusLab 0.9.0-alpha · Studio Pro",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

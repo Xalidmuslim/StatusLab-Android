@@ -3,8 +3,6 @@ package com.statuslab.app
 import android.content.Intent
 import android.content.ClipData
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,13 +43,15 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
     val historyStore=remember { LabHistory(context) }
     var journal by remember { mutableStateOf<List<LabHistoryEntry>>(emptyList()) }
     LaunchedEffect(historyStore) { journal=withContext(Dispatchers.IO) { historyStore.read() } }
-    val originalPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val originalPicker=rememberMediaSourcePicker { uris ->
+        val uri=uris.firstOrNull()
         if(uri!=null && !state.busy && !lab.measuring) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             lab.original=uri;lab.error="";lab.saved=""
         }
     }
-    val receivedPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val receivedPicker=rememberMediaSourcePicker { uris ->
+        val uri=uris.firstOrNull()
         val out=lab.pending;lab.pending=null
         if(uri!=null && out!=null && !lab.measuring && !state.busy) {
             lab.measuring=true;lab.error="";lab.saved=""
@@ -69,7 +69,8 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
             }
         }
     }
-    val controlPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val controlPicker=rememberMediaSourcePicker { uris ->
+        val uri=uris.firstOrNull()
         val out=lab.pendingControl;lab.pendingControl=null
         if(uri!=null && out!=null && !lab.measuring && !state.busy) {
             lab.measuring=true;lab.error="";lab.saved="";lab.control=null
@@ -105,7 +106,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                     Switch(checked=lab.expanded,onCheckedChange={lab.expanded=it},enabled=ready)
                     Text("Расширенные 5 вариантов · больше времени и памяти",modifier=Modifier.padding(start=8.dp))
                 }
-                OutlinedButton(enabled=ready,onClick={originalPicker.launch(arrayOf("image/*","video/*"))},modifier=Modifier.fillMaxWidth()) { Text(if(lab.original==null) "Выбрать оригинал" else "Оригинал выбран · заменить") }
+                OutlinedButton(enabled=ready,onClick={originalPicker(arrayOf("image/*","video/*"))},modifier=Modifier.fillMaxWidth()) { Text(if(lab.original==null) "Выбрать оригинал" else "Оригинал выбран · заменить") }
                 Button(enabled=ready && lab.original!=null && lab.version.trim().isNotBlank(),onClick={
                     val original=lab.original ?: return@Button
                     lab.measurements=emptyMap();lab.control=null;lab.error="";lab.saved=""
@@ -138,7 +139,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                         } catch(e:Exception) { lab.error="Не удалось открыть оригинал: ${e.localizedMessage ?: "ошибка доступа"}" }
                     },modifier=Modifier.fillMaxWidth()) { Text("Поделиться оригиналом") }
                     OutlinedButton(enabled=ready,onClick={
-                        lab.pendingControl=original;controlPicker.launch(arrayOf(if(original.facts.video) "video/*" else "image/*"))
+                        lab.pendingControl=original;controlPicker(arrayOf(if(original.facts.video) "video/*" else "image/*"))
                     },modifier=Modifier.fillMaxWidth()) { Text("Импортировать контрольный статус") }
                     control?.let { m ->
                         FactsText(m.receivedFacts,m.receivedBytes)
@@ -159,7 +160,7 @@ internal fun WhatsAppLabPanel(lab:LabUiState,onCalibrated:(CalibratedProfile)->U
                         out.warnings.forEach { Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error) }
                         ExportActions(out.file)
                         OutlinedButton(enabled=ready,onClick={
-                            lab.pending=out;receivedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))
+                            lab.pending=out;receivedPicker(arrayOf(if(out.facts.video) "video/*" else "image/*"))
                         },modifier=Modifier.fillMaxWidth()) { Text("Импортировать полученный статус") }
                         lab.measurements[out.file.name]?.let { m ->
                             HorizontalDivider()
