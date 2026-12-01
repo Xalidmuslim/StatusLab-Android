@@ -27,6 +27,11 @@ class AdaptivePhotoRegressionTest {
             assertTrue(failures.joinToString(),failures.isEmpty())
             assertEquals(3,outputs.size)
             assertEquals(3,outputs.mapNotNull { it.trial?.preset }.distinct().size)
+            val control=measureControl(context,outputs.first(),uri)
+            assertEquals("test",control.session)
+            assertEquals(1.0,control.metrics.ssim,0.00001)
+            assertEquals(0.0,control.detailColor.chromaMae,0.00001)
+            assertNull(bestAgainstControl(listOf(TrialScore(StatusPreset.COMPAT,0.98,30.0,100),TrialScore(StatusPreset.DETAIL,0.99,35.0,200)),control.metrics.ssim))
             for(out in outputs) {
                 assertTrue(out.file.length()>0)
                 assertEquals(320,out.facts.width);assertEquals(480,out.facts.height)
