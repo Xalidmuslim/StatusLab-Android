@@ -181,9 +181,12 @@ internal suspend fun improvePhoto(bitmap: Bitmap, denoise:Boolean, sharpen:Boole
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
-private class ForceAudioEncode:BaseAudioProcessor() {
+internal class ForceAudioEncode:BaseAudioProcessor() {
     override fun onConfigure(inputAudioFormat:AudioProcessor.AudioFormat)=inputAudioFormat
     override fun queueInput(inputBuffer:ByteBuffer) {
+        // Media3 polls with the shared EMPTY_BUFFER. BaseAudioProcessor initially
+        // owns that exact same buffer; copying it onto itself throws.
+        if(!inputBuffer.hasRemaining()) return
         val output=replaceOutputBuffer(inputBuffer.remaining())
         output.put(inputBuffer);output.flip()
     }
