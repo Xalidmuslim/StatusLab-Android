@@ -11,6 +11,7 @@ on:
       - fix/statuslab-0.7.1-photo-comparison
       - feature/statuslab-0.8-ultra-quality
       - feature/statuslab-0.9-professional-engine
+      - feature/statuslab-0.9-native-jpeg444
   pull_request:
   workflow_dispatch:
 permissions:
