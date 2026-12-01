@@ -39,26 +39,22 @@ suspend fun measureTrial(context:Context,output:StudioOutput,received:Uri):LabMe
     require(compatibleGeometry(source.facts,exported) && compatibleGeometry(source.facts,result.facts)) { "Различаются пропорции, тип или длительность. Сравните тот же файл без обрезки." }
     val receivedSize=result.bytes ?: error("Размер полученного файла неизвестен")
     require(receivedSize>0)
-    val dims=fitDimensions(source.facts.width,source.facts.height,384)
+    val dims=fitDimensions(source.facts.width,source.facts.height,1080)
     val times=if(source.facts.video) listOf(0.10,0.50,0.90).map { (source.facts.durationMs*it*1000).toLong() } else listOf(0L)
     val receivedScores=mutableListOf<LumaMetrics>();val exportedScores=mutableListOf<LumaMetrics>()
     val exportedUri=Uri.fromFile(output.file)
     for(time in times) {
         ensureActive()
         fun sample(uri:Uri):IntArray {
-            val b=thumb(context,uri,source.facts.video,512,time,true) ?: error("Не удалось декодировать кадр")
+            val b=thumb(context,uri,source.facts.video,1080,time,true) ?: error("Не удалось декодировать кадр")
             try { return sampledLuma(b,dims.width,dims.height) } finally { b.recycle() }
         }
         val original=sample(output.original);val encoded=sample(exportedUri);val after=sample(received)
         receivedScores+=compareLuma(original,after,dims.width,dims.height)
         exportedScores+=compareLuma(encoded,after,dims.width,dims.height)
     }
-    fun mean(scores:List<LumaMetrics>):LumaMetrics {
-        val psnr=scores.map { it.psnr }.filter { it.isFinite() }
-        return LumaMetrics(scores.map { it.ssim }.average(),if(psnr.isEmpty()) Double.POSITIVE_INFINITY else psnr.average())
-    }
-    val m=mean(receivedScores)
-    LabMeasurement(TrialScore(tag.preset,m.ssim,m.psnr,receivedSize),mean(exportedScores),result.facts,source.bytes,output.file.length(),times.size)
+    val m=aggregateLumaMetrics(receivedScores)
+    LabMeasurement(TrialScore(tag.preset,m.ssim,m.psnr,receivedSize),aggregateLumaMetrics(exportedScores),result.facts,source.bytes,output.file.length(),times.size)
 }
 data class CalibratedProfile(val preset:StatusPreset,val whatsappVersion:String,val route:String,val profileVersion:String,val score:Double,val savedAt:Long,val video:Boolean)
 class LabStore(context:Context) {

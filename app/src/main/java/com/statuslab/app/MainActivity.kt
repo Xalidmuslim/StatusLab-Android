@@ -276,7 +276,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                 Text("При низком бюджете разрешение снижается. Размер проверяется после экспорта.",style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
             }
             if(calibration!=null) {
-                OutlinedButton(enabled=enabled,onClick={tick();onChange(options.copy(statusPreset=calibration.preset,targetMb=15))},modifier=Modifier.fillMaxWidth()) { Text("Применить калиброванный профиль") }
+                OutlinedButton(enabled=enabled,onClick={tick();onChange(QualityOptions(statusPreset=calibration.preset,targetMb=15,copyCompatible=false))},modifier=Modifier.fillMaxWidth()) { Text("Применить калиброванный профиль") }
                 Text("WhatsApp ${calibration.whatsappVersion} · ${calibration.route} · ${calibration.preset.label}. Проверьте актуальность версии.",style=MaterialTheme.typography.bodySmall)
             }
         } else {
@@ -328,7 +328,7 @@ internal fun MediaSettingsPanel(isVideo:Boolean,options:QualityOptions,enabled:B
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf(0,30,60).forEach { n ->
                             FilterChip(selected=options.segmentSeconds==n,onClick={tick();onChange(options.copy(segmentSeconds=n))},label={Text(if(n==0) "Нет" else "$n сек.")},enabled=enabled)
                         } }
-                        Text("FPS сохраняется по возможности · H.264 / AAC при кодировании",style=MaterialTheme.typography.bodySmall)
+                        Text(if(options.statusPreset==null) "FPS сохраняется по возможности · H.264 / AAC при кодировании" else "Adaptive: до 30/60 FPS без генерации кадров · H.264 / AAC",style=MaterialTheme.typography.bodySmall)
                     }
                 }
             }

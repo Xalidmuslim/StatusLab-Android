@@ -253,18 +253,17 @@ class StudioEngine(private val context: Context) {
         val directory=withContext(Dispatchers.IO) { studioExports(context) }
         var totalParts=0
         require(request.lab==null || request.files.size==1)
-        val jobs=if(request.lab!=null) {
-            val uri=request.files.single()
-            val source=withContext(Dispatchers.IO) { inspectStudio(context,uri) }
-            require(!source.facts.video || source.facts.durationMs<=60_000) { "Для лаборатории выберите видео до 60 секунд" }
-            labPresets(source.facts.video).map { preset -> Triple(uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route)) }
+        val labInput=if(request.lab!=null) withContext(Dispatchers.IO) { inspectStudio(context,request.files.single()) } else null
+        val jobs=if(request.lab!=null && labInput!=null) {
+            require(!labInput.facts.video || labInput.facts.durationMs<=60_000) { "Для лаборатории выберите видео до 60 секунд" }
+            labPresets(labInput.facts.video).map { preset -> Triple(labInput.uri,QualityOptions(statusPreset=preset,copyCompatible=false),TrialTag(request.lab.session,preset,request.lab.whatsappVersion,request.lab.route)) }
         } else request.files.map { Triple(it,null,null) }
         jobs.forEachIndexed { index,job ->
             val (uri,overrideOptions,trial)=job
             currentCoroutineContext().ensureActive()
             try {
                 status("Файл ${index+1} из ${jobs.size} · анализ",-1)
-                val input=withContext(Dispatchers.IO) { inspectStudio(context,uri) }
+                val input=labInput ?: withContext(Dispatchers.IO) { inspectStudio(context,uri) }
                 val options=overrideOptions ?: request.settings.forMedia(input.facts.video)
                 val segments=if(input.facts.video) splitSegments(input.facts.durationMs,options.segmentSeconds) else listOf(Segment(0,0))
                 check(totalParts+segments.size<=500) { "Лимит очереди: 500 выходных файлов" }

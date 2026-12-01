@@ -65,6 +65,16 @@ class WhatsAppAdaptiveTest {
         assertNull(bestTrial(listOf(a,a)))
         assertEquals(b,bestTrial(listOf(a,b)))
     }
+    @Test fun squareAndFourThreeFitBothResolutionLimits() {
+        assertEquals(Dimensions(1080,1080),fitStatusDimensions(2160,2160,1920))
+        assertEquals(Dimensions(1440,1080),fitStatusDimensions(4000,3000,1920))
+        assertEquals(Dimensions(480,854),fitStatusDimensions(480,854,1920))
+    }
+    @Test fun pooledPsnrCountsPerfectFrames() {
+        val result=aggregateLumaMetrics(listOf(LumaMetrics(1.0,Double.POSITIVE_INFINITY),LumaMetrics(0.8,20.0)))
+        assertEquals(0.9,result.ssim,1e-8)
+        assertEquals(23.0103,result.psnr,0.001)
+    }
     @Test fun labVariantsDependOnType() {
         assertFalse(labPresets(false).contains(StatusPreset.SMOOTH))
         assertTrue(labPresets(true).contains(StatusPreset.SMOOTH))

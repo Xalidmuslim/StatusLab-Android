@@ -14,6 +14,14 @@ fun videoBudget(targetMb:Int,durationMs:Long,audioBitrate:Int):Int {
     return (targetMb*8_000_000.0*0.95/(durationMs/1000.0)-audioBitrate).coerceIn(0.0,Int.MAX_VALUE.toDouble()).toInt()
 }
 
+fun fitStatusDimensions(width:Int,height:Int,maxEdge:Int):Dimensions {
+    require(width>=2 && height>=2 && maxEdge>=2)
+    val shortLimit=when(maxEdge) {1920->1080;1280->720;854->480;640->360;else->maxEdge}
+    val factor=minOf(1.0,maxEdge.toDouble()/maxOf(width,height),shortLimit.toDouble()/minOf(width,height))
+    fun even(n:Int)=((n*factor).roundToInt()/2*2).coerceAtLeast(2)
+    return Dimensions(even(width),even(height))
+}
+
 fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDurationMs:Long?):QualityPlan {
     val preset=requireNotNull(options.statusPreset)
     if(!source.video) {
@@ -36,7 +44,7 @@ fun adaptivePlan(source:MediaFacts,options:QualityOptions,scene:Scene,segmentDur
     var edge=if(preset==StatusPreset.COMPAT || budget<1_900_000) 1280 else 1920
     if(budget<700_000) edge=854
     if(budget<350_000) edge=640
-    val dims=if(options.portrait) when(edge) {1920->Dimensions(1080,1920);1280->Dimensions(720,1280);854->Dimensions(480,854);else->Dimensions(360,640)} else fitDimensions(source.width,source.height,edge)
+    val dims=if(options.portrait) when(edge) {1920->Dimensions(1080,1920);1280->Dimensions(720,1280);854->Dimensions(480,854);else->Dimensions(360,640)} else fitStatusDimensions(source.width,source.height,edge)
     val pixelRate=when(scene) {Scene.MOTION->0.10;Scene.TEXT->0.075;else->0.07}
     val contentRate=(dims.width.toDouble()*dims.height*cap*pixelRate).roundToInt().coerceAtLeast(120_000)
     val sourceRate=source.bitrate.takeIf { it>0 }?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: Int.MAX_VALUE
@@ -66,6 +74,11 @@ fun compareLuma(a:IntArray,b:IntArray,width:Int,height:Int):LumaMetrics {
     }
     val mse=error/a.size
     return LumaMetrics((score/windows).coerceIn(-1.0,1.0),if(mse==0.0) Double.POSITIVE_INFINITY else 10*log10(255.0*255/mse))
+}
+fun aggregateLumaMetrics(scores:List<LumaMetrics>):LumaMetrics {
+    require(scores.isNotEmpty())
+    val mse=scores.map { if(it.psnr==Double.POSITIVE_INFINITY) 0.0 else 255.0*255.0/10.0.pow(it.psnr/10.0) }.average()
+    return LumaMetrics(scores.map { it.ssim }.average(),if(mse==0.0) Double.POSITIVE_INFINITY else 10*log10(255.0*255.0/mse))
 }
 data class TrialScore(val preset:StatusPreset,val ssim:Double,val psnr:Double,val receivedBytes:Long)
 fun bestTrial(scores:List<TrialScore>):TrialScore? {
