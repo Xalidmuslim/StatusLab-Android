@@ -145,6 +145,7 @@ fun cleanExpired(context:Context) {
     exportDirectories(context).flatMap { it.listFiles()?.toList().orEmpty() }
         .filter { it.isFile && it.lastModified()<cutoff && (isCompletedExportName(it.name) || it.name.startsWith("pending_") || it.name.startsWith("retry_")) }
         .forEach { it.delete() }
+    ExportHistory(context).prune(historyFiles(context))
 }
 fun historyFiles(context:Context):List<File> = exportDirectories(context).flatMap { it.listFiles()?.toList().orEmpty() }
     .filter { it.isFile && it.length()>0 && isCompletedExportName(it.name) }.sortedByDescending { it.lastModified() }

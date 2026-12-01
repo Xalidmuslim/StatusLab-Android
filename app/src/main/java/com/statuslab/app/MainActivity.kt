@@ -592,7 +592,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
         if(!state.busy && uris.isNotEmpty()) {
             val next=uris.distinct().take(20)
             next.forEach { runCatching { context.contentResolver.takePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-            selected.filter { uri -> uri !in next && state.outputs.none { it.original==uri } && interrupted?.files?.contains(uri)!=true && lab.original!=uri && !library.retains(uri) }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+            selected.filter { uri -> uri !in next && state.outputs.none { it.original==uri } && interrupted?.files?.contains(uri)!=true && lab.original!=uri && !library.retains(uri) && !ExportHistory(context).retains(uri) }.forEach { runCatching { context.contentResolver.releasePersistableUriPermission(it,Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
             selectedTypes=null;inspected=emptyList();selected=next;pageName=StudioPage.EDITOR.name;tab=0;error=if(uris.size>20) "Выбраны первые 20 файлов" else ""
         }
     }
@@ -774,8 +774,15 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     AnimatedVisibility(compareOutput==out) {
                                         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                             ComparePreview(out.original,Uri.fromFile(out.file),out.facts.video,comparisonTimeUs(out.sourceSegment,0L))
+                                            if(out.facts.video) SyncedVideoCompare(out.original,Uri.fromFile(out.file),out.sourceSegment?.startMs ?: 0L)
+                                            else DetailLossPanel(out.original,Uri.fromFile(out.file))
                                             OutlinedButton(onClick={publishedPicker.launch(arrayOf(if(out.facts.video) "video/*" else "image/*"))}) { Text("Импортировать полученный статус") }
-                                            published?.let { uri -> Text("Локальный экспорт / полученный файл");ComparePreview(Uri.fromFile(out.file),uri,out.facts.video) }
+                                            published?.let { uri ->
+                                                Text("Локальный экспорт / полученный файл")
+                                                ComparePreview(Uri.fromFile(out.file),uri,out.facts.video)
+                                                if(out.facts.video) SyncedVideoCompare(Uri.fromFile(out.file),uri,0L)
+                                                else DetailLossPanel(Uri.fromFile(out.file),uri)
+                                            }
                                         }
                                     }
                                     ExportActions(out.file)
@@ -817,6 +824,22 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     AnimatedVisibility(historySelected==file) {
                                         Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                                             Preview(Uri.fromFile(file),file.extension=="mp4",Modifier.fillMaxWidth().height(160.dp))
+                                            if(historySelected==file) {
+                                                val record by produceState<ExportRecord?>(null,file) { value=withContext(Dispatchers.IO) { ExportHistory(context).load(file) } }
+                                                record?.let { saved ->
+                                                    val accessible=context.contentResolver.persistedUriPermissions.any { it.uri==saved.original && it.isReadPermission }
+                                                    if(accessible) {
+                                                        OutlinedButton(enabled=!state.busy,onClick={selected=listOf(saved.original);settings=saved.settings;tab=0;pageName=StudioPage.EDITOR.name;error=""},modifier=Modifier.fillMaxWidth()) { Text("Повторить исходник с настройками") }
+                                                        var compare by remember(file) { mutableStateOf(false) }
+                                                        OutlinedButton(onClick={compare=!compare}) { Text(if(compare) "Закрыть сравнение" else "Сравнить с оригиналом") }
+                                                        if(compare) {
+                                                            ComparePreview(saved.original,Uri.fromFile(file),file.extension=="mp4",comparisonTimeUs(saved.segment,0L))
+                                                            if(file.extension=="mp4") SyncedVideoCompare(saved.original,Uri.fromFile(file),saved.segment?.startMs ?: 0L)
+                                                            else DetailLossPanel(saved.original,Uri.fromFile(file))
+                                                        }
+                                                    } else Text("Доступ к оригиналу утрачен; экспорт сохранён.",style=MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
                                             ExportActions(file)
                                         }
                                     }
@@ -856,7 +879,7 @@ fun StudioScreen(themeMode:StudioThemeMode,onThemeChange:(StudioThemeMode)->Unit
                                     var confirm by remember { mutableStateOf(false) }
                                     OutlinedButton(enabled=!state.busy,onClick={confirm=true}) { Text("Очистить временную историю") }
                                     if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("Удалить временные файлы?")},text={Text("Копии, сохранённые в галерею, останутся.")},confirmButton={TextButton(onClick={
-                                        confirm=false;scope.launch { withContext(Dispatchers.IO) { historyFiles(context).forEach { it.delete() } };history=emptyList();StudioState.outputs=emptyList();compareOutput=null }
+                                        confirm=false;scope.launch { withContext(Dispatchers.IO) { historyFiles(context).forEach { it.delete() };ExportHistory(context).prune(historyFiles(context)) };history=emptyList();StudioState.outputs=emptyList();compareOutput=null }
                                     }) { Text("Удалить") }},dismissButton={TextButton(onClick={confirm=false}) { Text("Отмена") }})
                                 }
                             }

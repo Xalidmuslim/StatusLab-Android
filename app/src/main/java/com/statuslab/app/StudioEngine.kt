@@ -345,6 +345,10 @@ class StudioEngine(private val context: Context) {
                         complete=true
                         val fullSource=!input.facts.video || (segment.startMs==0L && segment.endMs==input.facts.durationMs)
                         val warnings=if(input.facts.video && !copied) videoConformance(input.facts,facts,plan,segment) else emptyList()
+                        if(request.lab==null && input.uri.scheme=="content") {
+                            val stored=withContext(Dispatchers.IO) { ExportHistory(context).save(finalFile,input.uri,request.settings,if(input.facts.video) segment else null) }
+                            if(!stored) ProcessingDiagnostics.record(context,"История экспорта",IllegalStateException("Metadata save failed"))
+                        }
                         output(StudioOutput(finalFile,mime,facts,copied,fallback,input.uri,trial,actualPlan,exceeded,if(input.facts.video) null else options.statusPreset,jpegQuality,if(input.facts.video) segment else null,input.bytes.takeIf { fullSource },warnings))
                     } finally { if(!complete) file.delete() }
                 }
